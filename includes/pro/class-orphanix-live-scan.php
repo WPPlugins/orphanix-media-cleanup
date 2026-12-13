@@ -12,7 +12,26 @@ class ORPHANIX_Live_Scan {
     public function init_live_scan($media_scan_id) {
         global $wpdb;
 
-        // Reset live scan flags for this scan
+        $scan = ( new ORPHANIX_Scan_Repository() )->find( $media_scan_id );
+        if ( ! $scan || 'media' !== $scan['scan_type'] || ! in_array( $scan['status'], [ 'complete', 'completed' ], true ) ) {
+            return new WP_Error( 'invalid_scan', __( 'Select a completed media scan.', 'orphanix-media-cleanup' ) );
+        }
+        if ( ! class_exists( 'DOMDocument' ) ) {
+            return new WP_Error( 'missing_dom', __( 'Live Site Scan requires the PHP DOM extension.', 'orphanix-media-cleanup' ) );
+        }
+
+        // Previous live flags are about to be reset. Keep deletion blocked even if the transient expires.
+        update_option( 'orphanix_live_incomplete_' . $media_scan_id, 1, false );
+
+        // Replace this report only. Details from other scans belong to their own reports.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove stale rows in the plugin's own table.
+        $wpdb->query( $wpdb->prepare(
+            "DELETE details FROM {$wpdb->prefix}orphanix_live_scan_details details
+             INNER JOIN {$wpdb->prefix}orphanix_scan_items items ON items.id = details.scan_item_id
+             WHERE items.scan_id = %d",
+            $media_scan_id
+        ) );
+
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $wpdb->update(
             "{$wpdb->prefix}orphanix_scan_items",
@@ -58,18 +77,27 @@ class ORPHANIX_Live_Scan {
         $total_urls = intval($progress['total']);
         $index = intval($progress['index']);
 
+        $failed = (int) ( $progress['failed'] ?? 0 );
         $end = min($index + $batch_size, $total_urls);
 
         for ($i = $index; $i < $end; $i++) {
             $url = $urls[$i];
-            $page_title = $this->get_page_title($url);
             $page_media = $this->fetch_and_parse_url($url);
+            if ( ! $this->page_loaded ) {
+                ++$failed;
+            }
+            $seen = [];
 
             if (is_array($page_media)) {
                 foreach ($page_media as $media_url) {
                     $resolved = $this->resolve_url_to_attachment($media_url);
                     if ($resolved && $resolved['type'] === 'attachment') {
                         $attachment_id = $resolved['id'];
+                        // src, srcset and backgrounds may all identify the same image.
+                        if ( isset( $seen[ $attachment_id ] ) ) {
+                            continue;
+                        }
+                        $seen[ $attachment_id ] = true;
 
                         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
                         $items = $wpdb->get_results($wpdb->prepare(
@@ -80,7 +108,7 @@ class ORPHANIX_Live_Scan {
                         ));
 
                         foreach ($items as $item) {
-                            $this->increment_live_usage($item->id, $url, $page_title);
+                            $this->increment_live_usage($item->id, $url, $this->page_title);
                         }
                     }
                 }
@@ -96,6 +124,7 @@ class ORPHANIX_Live_Scan {
 
         $progress = [
             'status' => $status,
+            'failed' => $failed,
             'processed' => $index,
             'total' => $total_urls,
             'percentage' => $percentage,
@@ -111,7 +140,14 @@ class ORPHANIX_Live_Scan {
         set_transient('orphanix_live_scan_progress_' . $media_scan_id, $progress, 3600);
         if ($status === 'completed') {
             update_option('orphanix_last_live_scan_at', current_time('mysql'));
-            update_option('orphanix_last_live_scan_status', 'completed');
+            update_option('orphanix_last_live_scan_status', $failed ? 'partial' : 'completed');
+            if ( ! $failed ) {
+                delete_option( 'orphanix_live_incomplete_' . $media_scan_id );
+            }
+            wp_cache_delete( 'live_used_count', 'orphanix' );
+            wp_cache_delete( 'live_total_urls', 'orphanix' );
+            wp_cache_delete( 'scan_count_used_' . $media_scan_id, 'orphanix' );
+            wp_cache_delete( 'scan_count_not_used_' . $media_scan_id, 'orphanix' );
         }
         return $progress;
     }
@@ -140,39 +176,16 @@ class ORPHANIX_Live_Scan {
             [
                 'scan_item_id' => $item_id,
                 'page_url' => $page_url,
-                'page_title' => substr($page_title, 0, 255),
+                'page_title' => wp_html_excerpt( $page_title, 255 ),
                 'created_at' => current_time('mysql')
             ],
             ['%d', '%s', '%s', '%s']
         );
     }
 
-    /**
-     * Get page title from URL
-     */
-    private function get_page_title($url) {
-        $response = wp_remote_get($url, [
-            'timeout' => 5,
-        ]);
-
-        if (is_wp_error($response)) {
-            return 'Unknown';
-        }
-
-        $html = wp_remote_retrieve_body($response);
-
-        if (preg_match('/<title[^>]*>(.*?)<\/title>/si', $html, $match)) {
-            return trim( wp_strip_all_tags( $match[1] ) );
-        }
-
-        // Fallback: try to get post title from URL
-        $post_id = url_to_postid($url);
-        if ($post_id) {
-            return get_the_title($post_id);
-        }
-
-        return 'Unknown';
-    }
+    private $page_title = '';
+    private $page_loaded = false;
+    private $page_url = '';
 
     /**
      * Get all public URLs to scan
@@ -232,7 +245,7 @@ class ORPHANIX_Live_Scan {
             $urls = array_merge($urls, $this->get_archive_urls());
         }
 
-        $urls = array_unique($urls);
+        $urls = array_values( array_unique( array_filter( $urls, 'is_string' ) ) );
         return array_slice($urls, 0, $this->max_urls);
     }
 
@@ -261,32 +274,27 @@ class ORPHANIX_Live_Scan {
      * Fetch and parse a single URL
      */
     public function fetch_and_parse_url($url) {
-        $response = wp_remote_get($url, [
-            'timeout'  => 5,  // Reduced from 10 to 5 seconds
-            'headers'  => [
-                'User-Agent' => 'Orphanix Media Cleanup Live Scan'
-            ],
-            'blocking' => true,
-        ]);
-
-        if (is_wp_error($response)) {
-            // Log error but continue scanning
+        $this->page_loaded = false;
+        $this->page_url = $url;
+        $this->page_title = '';
+        if ( wp_parse_url( $url, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+            return [];
+        }
+        $response = wp_safe_remote_get( $url, [
+            'timeout' => 5,
+            'limit_response_size' => $this->max_html_size + 1,
+            'user-agent' => 'Orphanix Media Cleanup Live Scan',
+        ] );
+        if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
             return [];
         }
 
-        $html = wp_remote_retrieve_body($response);
-
-        // Check size limit
-        if (strlen($html) > $this->max_html_size) {
+        $html = wp_remote_retrieve_body( $response );
+        if ( '' === trim( $html ) || strlen( $html ) > $this->max_html_size || ! class_exists( 'DOMDocument' ) ) {
             return [];
         }
 
-        try {
-            return $this->extract_media_urls($html);
-        } catch (Exception $e) {
-            // If parsing fails, skip this page
-            return [];
-        }
+        return $this->extract_media_urls( $html );
     }
 
     /**
@@ -295,17 +303,19 @@ class ORPHANIX_Live_Scan {
     private function extract_media_urls($html) {
         $media_urls = [];
 
-        libxml_use_internal_errors(true);
+        $previous = libxml_use_internal_errors( true );
 
         try {
             $dom = new DOMDocument();
-            // Suppress warnings for malformed HTML
-            $dom->loadHTML(mb_convert_encoding($html, 'HTML-ENTITIES', 'UTF-8'));
-            libxml_clear_errors();
-            $xpath = new DOMXPath($dom);
+            if ( ! $dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ) ) {
+                return [];
+            }
+            $xpath = new DOMXPath( $dom );
+            $this->page_title = trim( $xpath->evaluate( 'string(//title)' ) );
+            $this->page_loaded = true;
 
             // Extract image src attributes
-            $img_nodes = $xpath->query('//img[@src]');
+            $img_nodes = $xpath->query('//img[@src] | //video[@src] | //audio[@src] | //picture/source[@src]');
             foreach ($img_nodes as $node) {
                 $src = $node->getAttribute('src');
                 if (!empty($src)) {
@@ -314,7 +324,7 @@ class ORPHANIX_Live_Scan {
             }
 
             // Extract srcset attributes
-            $srcset_nodes = $xpath->query('//img[@srcset]');
+            $srcset_nodes = $xpath->query('//img[@srcset] | //picture/source[@srcset]');
             foreach ($srcset_nodes as $node) {
                 $srcset = $node->getAttribute('srcset');
                 if (!empty($srcset)) {
@@ -356,31 +366,25 @@ class ORPHANIX_Live_Scan {
                 }
             }
 
+        } finally {
             libxml_clear_errors();
-            
-            // Unset DOM to free memory
-            unset($dom, $xpath);
-        } catch (Exception $e) {
-            libxml_clear_errors();
+            libxml_use_internal_errors( $previous );
         }
 
-        return array_unique($media_urls);
+        return array_unique( array_filter( $media_urls ) );
     }
 
     /**
      * Normalize URL to absolute path and remove query strings
      */
     private function normalize_url($url) {
-        // Remove query strings and fragments
-        $url = strtok($url, '?');
-        $url = strtok($url, '#');
-
-        // Convert to absolute URL if relative
-        if (strpos($url, 'http') !== 0) {
-            $url = site_url($url);
+        $url = preg_replace( '/[?#].*$/', '', trim( $url ) );
+        if ( '' === $url || preg_match( '/^(?:data|blob):/i', $url ) ) {
+            return '';
         }
 
-        return wp_normalize_path($url);
+        // Resolve root-relative paths against the origin even when WordPress is in /wp/.
+        return WP_Http::make_absolute_url( $url, $this->page_url ?: home_url( '/' ) );
     }
 
     /**
@@ -391,6 +395,20 @@ class ORPHANIX_Live_Scan {
         $attachment_id = attachment_url_to_postid($url);
         if ($attachment_id) {
             return ['type' => 'attachment', 'id' => $attachment_id];
+        }
+
+        // Only accept a resized file when the parent attachment lists that exact variant.
+        $original = preg_replace( '/-\d+x\d+(?=\.[a-z0-9]+$)/i', '', $url );
+        if ( $original !== $url ) {
+            $parent = attachment_url_to_postid( $original );
+            if ( $parent ) {
+                $metadata = wp_get_attachment_metadata( $parent );
+                foreach ( $metadata['sizes'] ?? [] as $size ) {
+                    if ( isset( $size['file'] ) && $size['file'] === wp_basename( $url ) ) {
+                        return [ 'type' => 'attachment', 'id' => $parent ];
+                    }
+                }
+            }
         }
 
         // Check if it's in uploads directory
@@ -416,109 +434,22 @@ class ORPHANIX_Live_Scan {
     public function run_live_scan($media_scan_id) {
         global $wpdb;
 
-        // Get all URLs to scan
-        $urls = $this->get_public_urls();
-        $total_urls = count($urls);
-
-        // Track which media is found in live scan
-        $media_found = [];
-        $batch_count = 0;
-
-        try {
-            foreach ($urls as $index => $url) {
-                // Extract media from this page
-                $page_media = $this->fetch_and_parse_url($url);
-
-                if (is_array($page_media)) {
-                    foreach ($page_media as $media_url) {
-                        $resolved = $this->resolve_url_to_attachment($media_url);
-
-                        if ($resolved) {
-                            if ($resolved['type'] === 'attachment') {
-                                $attachment_id = $resolved['id'];
-
-                                // Find scan items for this attachment
-                                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                                $items = $wpdb->get_results($wpdb->prepare(
-                                    "SELECT id FROM {$wpdb->prefix}orphanix_scan_items 
-                                     WHERE scan_id = %d AND attachment_id = %d",
-                                    $media_scan_id,
-                                    $attachment_id
-                                ));
-
-                                foreach ($items as $item) {
-                                    if (!isset($media_found[$item->id])) {
-                                        $media_found[$item->id] = 0;
-                                    }
-                                    $media_found[$item->id]++;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Update progress transient
-                $percentage = round(($index + 1) / $total_urls * 100);
-                set_transient('orphanix_live_scan_progress_' . $media_scan_id, [
-                    'processed' => $index + 1,
-                    'total'     => $total_urls,
-                    'percentage' => $percentage,
-                    'current_url' => substr($url, 0, 100), // Limit URL length
-                    'status'    => 'running',
-                ], 3600);
-
-                $batch_count++;
-                
-                // Free up memory and reset cache every 5 URLs
-                if ($batch_count >= 5) {
-                    wp_cache_flush();
-                    gc_collect_cycles();
-                    $batch_count = 0;
-                }
-            }
-        } catch (Throwable $e) {
-            // Log error but continue
-            if ( class_exists( 'ORPHANIX_Logger' ) ) {
-                ORPHANIX_Logger::log( 'Live Scan Error', [
-                    'url_index' => isset($index) ? $index + 1 : 0,
-                    'message' => $e->getMessage(),
-                ] );
-            }
+        $start = $this->init_live_scan( $media_scan_id );
+        if ( is_wp_error( $start ) ) {
+            return $start;
         }
+        do {
+            $progress = $this->process_live_scan_batch( $media_scan_id );
+        } while ( 'running' === ( $progress['status'] ?? '' ) );
 
-        // Update scan items with live usage data in batches
-        $batch_size = 100;
-        $items_to_update = array_chunk(array_keys($media_found), $batch_size, true);
-        
-        foreach ($items_to_update as $batch) {
-            foreach ($batch as $item_id) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                $wpdb->update(
-                    "{$wpdb->prefix}orphanix_scan_items",
-                    [
-                        'live_used' => 1,
-                        'live_url_count' => intval($media_found[$item_id]),
-                    ],
-                    ['id' => intval($item_id)],
-                    ['%d', '%d'],
-                    ['%d']
-                );
-            }
-            wp_cache_flush();
-        }
-
-        // Mark live scan as complete
-        set_transient('orphanix_live_scan_progress_' . $media_scan_id, [
-            'processed' => $total_urls,
-            'total'     => $total_urls,
-            'percentage' => 100,
-            'current_url' => 'Complete',
-            'status'    => 'completed',
-        ], 3600);
-
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh count after writing this scan.
+        $found = $wpdb->get_var( $wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND live_used = 1",
+            $media_scan_id
+        ) );
         return [
-            'total_urls' => $total_urls,
-            'media_found' => count($media_found),
+            'total_urls' => (int) ( $progress['total'] ?? 0 ),
+            'media_found' => (int) $found,
         ];
     }
 

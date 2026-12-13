@@ -1,52 +1,78 @@
 <?php
 /**
- * Gutenberg Block Detector
- * 
- * Detects media in Gutenberg block comments
- * Performance: Fast (regex pattern matching)
+ * Verify candidate references against parsed block attributes without rendering blocks.
  */
-
 class ORPHANIX_Gutenberg_Detector implements ORPHANIX_Usage_Detector {
-    
     public function detect( $attachment_id, $file_url ) {
         global $wpdb;
 
-        if ( ! $attachment_id ) {
-            return [
-                'used' => false,
-                'used_by' => [],
-                'source' => 'gutenberg'
-            ];
+        $id = absint( $attachment_id );
+        $used_by = [];
+        if ( $id ) {
+            // Restrict the database search to candidates. An id can also refer to a term, post or menu.
+            $single = '"(id|mediaId|backgroundImageId)"[[:space:]]*:[[:space:]]*"?' . $id . '"?[[:space:]]*[,}]';
+            $gallery = '"ids"[[:space:]]*:[[:space:]]*\[([[:space:]]*"?[0-9]+"?[[:space:]]*,)*[[:space:]]*"?' . $id . '"?[[:space:]]*(,|\])';
+            $pattern = '<!--[[:space:]]+wp:[^>]*(' . $single . '|' . $gallery . ')';
+            $last_id = 0;
+            do {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read current block content in bounded batches.
+                $posts = $wpdb->get_results( $wpdb->prepare(
+                    "SELECT ID, post_content FROM {$wpdb->posts}
+                     WHERE ID > %d AND post_status IN ('publish','private','draft','future','pending')
+                     AND post_content REGEXP %s ORDER BY ID LIMIT 50",
+                    $last_id,
+                    $pattern
+                ) );
+                foreach ( $posts as $post ) {
+                    $last_id = (int) $post->ID;
+                    if ( isset( self::media_ids( $post->post_content )[ $id ] ) ) {
+                        $used_by[] = $last_id;
+                    }
+                }
+            } while ( count( $posts ) === 50 );
         }
-
-        // Search for block comments with attachment ID
-        $pattern = '%<!-- wp:%"id":' . intval( $attachment_id ) . '%';
-        
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $results = $wpdb->get_col( $wpdb->prepare(
-            "SELECT ID FROM {$wpdb->posts} 
-             WHERE post_content LIKE %s 
-             AND post_status = 'publish'",
-            $pattern
-        ));
-
-        // Also check for gallery IDs array
-        $gallery_pattern = '%"ids":%[%' . intval( $attachment_id ) . '%]%';
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $gallery_results = $wpdb->get_col( $wpdb->prepare(
-            "SELECT ID FROM {$wpdb->posts} 
-             WHERE post_content LIKE %s 
-             AND post_status = 'publish'",
-            $gallery_pattern
-        ));
-
-        $used_by = array_unique( array_merge( $results, $gallery_results ) );
 
         return [
             'used' => ! empty( $used_by ),
             'used_by' => $used_by,
-            'source' => 'gutenberg'
+            'source' => 'gutenberg',
         ];
+    }
+
+    /** Collect the same attachment IDs in post content, nested blocks and sidebar widgets. */
+    public static function media_ids( $content ) {
+        $ids = [];
+        $blocks = parse_blocks( $content );
+        while ( $blocks ) {
+            $block = array_pop( $blocks );
+            $name = $block['blockName'] ?? '';
+            $attrs = $block['attrs'] ?? [];
+            $values = [
+                $attrs['mediaId'] ?? null,
+                $attrs['backgroundImageId'] ?? null,
+                $attrs['style']['background']['backgroundImage']['id'] ?? null,
+            ];
+            $attachment_link = in_array( $name, [ 'core/navigation-link', 'core/navigation-submenu' ], true )
+                && 'attachment' === ( $attrs['type'] ?? '' );
+            if ( $attachment_link || in_array( $name, [ 'core/image', 'core/cover', 'core/audio', 'core/video', 'core/file', 'core/playlist-track' ], true ) ) {
+                $values[] = $attrs['id'] ?? null;
+            }
+            if ( 'core/gallery' === $name ) {
+                $values = array_merge( $values, (array) ( $attrs['ids'] ?? [] ) );
+                foreach ( (array) ( $attrs['images'] ?? [] ) as $image ) {
+                    $values[] = $image['id'] ?? null;
+                }
+            }
+            foreach ( $values as $value ) {
+                if ( ( is_int( $value ) || is_string( $value ) ) && preg_match( '/^[1-9][0-9]*$/D', (string) $value ) ) {
+                    $ids[ (int) $value ] = true;
+                }
+            }
+            foreach ( $block['innerBlocks'] ?? [] as $inner ) {
+                $blocks[] = $inner;
+            }
+        }
+        return $ids;
     }
 
     public function get_name() {
@@ -54,6 +80,6 @@ class ORPHANIX_Gutenberg_Detector implements ORPHANIX_Usage_Detector {
     }
 
     public function is_available() {
-        return function_exists( 'register_block_type' ); // Gutenberg available
+        return function_exists( 'parse_blocks' );
     }
 }

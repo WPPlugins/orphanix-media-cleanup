@@ -26,6 +26,44 @@ class ORPHANIX_Admin_Menu {
 		add_submenu_page( 'orphanix-dashboard', 'Settings', 'Settings', 'manage_options', 'orphanix-settings', array( $this, 'render_settings' ) );
 	}
 
+	/**
+	 * The status filter shares the bulk form. Only an explicit Apply may change data.
+	 */
+	public static function apply_bulk_action( $scan_type, $scan_id = 0 ) {
+		if ( ! isset( $_POST['orphanix_apply'] ) || isset( $_POST['filter_action'] ) || ! current_user_can( 'manage_options' ) ) {
+			return false;
+		}
+		check_admin_referer( 'orphanix_bulk_action', 'orphanix_bulk_nonce' );
+		$action = isset( $_POST['orphanix_bulk_action'] ) ? sanitize_key( wp_unslash( $_POST['orphanix_bulk_action'] ) ) : '';
+		if ( ! in_array( $action, array( 'trash', 'restore', 'delete' ), true ) ) {
+			return false;
+		}
+		if ( 'delete' === $action && empty( $_POST['orphanix_confirm_delete'] ) ) {
+			echo '<div class="notice notice-error"><p>' . esc_html__( 'Please confirm permanent deletion.', 'orphanix-media-cleanup' ) . '</p></div>';
+			return false;
+		}
+		if ( $scan_id ) {
+			$ids = isset( $_POST['item_ids'] ) && is_array( $_POST['item_ids'] ) ? array_map( 'absint', wp_unslash( $_POST['item_ids'] ) ) : array();
+			$repo = new ORPHANIX_Scan_Items_Repository();
+		} else {
+			$ids = isset( $_POST['scan_ids'] ) && is_array( $_POST['scan_ids'] ) ? array_map( 'absint', wp_unslash( $_POST['scan_ids'] ) ) : array();
+			$repo = new ORPHANIX_Scan_Repository();
+		}
+
+		$errors = array();
+		foreach ( array_unique( $ids ) as $id ) {
+			$result = $repo->apply_action( $action, $id, $scan_id ?: $scan_type );
+			if ( is_wp_error( $result ) ) {
+				$errors[] = $result->get_error_message();
+			}
+		}
+		if ( $errors ) {
+			echo '<div class="notice notice-error" role="alert"><p>' . esc_html( implode( ' ', array_unique( $errors ) ) ) . '</p></div>';
+			return false;
+		}
+		return ! empty( $ids );
+	}
+
 	public function render_dashboard() {
 		( new ORPHANIX_Dashboard() )->render();
 	}

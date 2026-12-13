@@ -36,14 +36,10 @@ if ( $orphanix_delete_on_uninstall ) {
     delete_option('orphanix_db_version');
 
     // Remove orphanix option rows and transients.
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-    $wpdb->query(
-        "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'orphanix_%'"
-    );
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-    $wpdb->query(
-        "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_orphanix_%' OR option_name LIKE '_transient_timeout_orphanix_%'"
-    );
+    foreach ( array( 'orphanix_', '_transient_orphanix_', '_transient_timeout_orphanix_' ) as $orphanix_prefix ) {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $orphanix_prefix ) . '%' ) );
+    }
 }
 
 

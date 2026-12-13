@@ -145,7 +145,7 @@ class ORPHANIX_Deep_Scan {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $wpdb->update("{$wpdb->prefix}orphanix_scans", [
             'total_files' => $total,
-        ], ['id' => $scan_id]);
+        ], ['id' => $scan_id, 'status' => 'running']);
 
         foreach ($attachments as $attachment_id) {
             $file = get_attached_file($attachment_id);
@@ -173,6 +173,10 @@ class ORPHANIX_Deep_Scan {
                 } else {
                     $unused++;
                 }
+            }
+
+            if (!$this->manager->is_running($scan_id)) {
+                return $scan_id;
             }
 
             $this->manager->add_item($scan_id, [
@@ -211,14 +215,17 @@ class ORPHANIX_Deep_Scan {
                 'processed_files' => $processed,
                 'used_files' => $used,
                 'orphan_files' => $orphan + $unused,
-            ], ['id' => $scan_id]);
+            ], ['id' => $scan_id, 'status' => 'running']);
         }
 
-        $this->manager->complete_scan($scan_id, [
+        $completed = $this->manager->complete_scan($scan_id, [
             'processed' => $processed,
             'used'      => $used,
             'orphan'    => $orphan + $unused,
         ]);
+        if (!$completed) {
+            return $scan_id;
+        }
 
         if ( class_exists( 'ORPHANIX_Logger' ) ) {
             ORPHANIX_Logger::log( 'Deep Scan Completed', [
@@ -293,4 +300,3 @@ class ORPHANIX_Deep_Scan {
         return $files;
     }
 }
-

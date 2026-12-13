@@ -29,39 +29,16 @@ class ORPHANIX_Broken_Scan {
         $status_filter_override = null;
 
         // Handle bulk actions and status filter submit.
-        if ( isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
-            $posted_bulk_nonce = isset($_POST['orphanix_bulk_nonce']) ? sanitize_text_field(wp_unslash($_POST['orphanix_bulk_nonce'])) : '';
+        if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'] ) {
+            check_admin_referer( 'orphanix_bulk_action', 'orphanix_bulk_nonce' );
             $filter_status = isset($_POST['filter_status']) ? sanitize_text_field(wp_unslash($_POST['filter_status'])) : '';
-            $allowed_status_filters = array( 'published', 'running', 'completed', 'failed', 'trashed' );
+            $allowed_status_filters = array( 'published', 'running', 'completed', 'cancelled', 'failed', 'trashed' );
             if ( ! in_array( $filter_status, $allowed_status_filters, true ) ) {
                 $filter_status = '';
             }
             $status_filter_override = $filter_status;
 
-            if ( current_user_can('manage_options') && ! empty($posted_bulk_nonce) && wp_verify_nonce($posted_bulk_nonce, 'orphanix_bulk_action') ) {
-                $bulk_action = isset($_POST['orphanix_bulk_action']) ? sanitize_text_field(wp_unslash($_POST['orphanix_bulk_action'])) : '';
-                $scan_ids = isset($_POST['scan_ids']) && is_array($_POST['scan_ids']) ? array_map('absint', wp_unslash($_POST['scan_ids'])) : [];
-
-                if ('trash' === $bulk_action && ! empty($scan_ids)) {
-                    foreach ($scan_ids as $sid) {
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->update("{$wpdb->prefix}orphanix_scans", ['status' => 'trashed'], ['id' => $sid]);
-                    }
-                } elseif ('delete' === $bulk_action && ! empty($scan_ids)) {
-                    foreach ($scan_ids as $sid) {
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->delete("{$wpdb->prefix}orphanix_scan_items", ['scan_id' => $sid]);
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->delete("{$wpdb->prefix}orphanix_scans", ['id' => $sid]);
-                        delete_transient('orphanix_scan_' . $sid . '_progress');
-                    }
-                } elseif ('restore' === $bulk_action && ! empty($scan_ids)) {
-                    foreach ($scan_ids as $sid) {
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->update("{$wpdb->prefix}orphanix_scans", ['status' => 'completed'], ['id' => $sid]);
-                    }
-                }
-            }
+            ORPHANIX_Admin_Menu::apply_bulk_action( 'broken' );
 
         }
 
@@ -79,7 +56,7 @@ class ORPHANIX_Broken_Scan {
 
         // Filter by status
         $status_filter = ( null !== $status_filter_override ) ? $status_filter_override : ( isset($_GET['filter_status']) ? sanitize_text_field(wp_unslash($_GET['filter_status'])) : '' );
-        $allowed_status_filters = [ 'published', 'running', 'completed', 'failed', 'trashed' ];
+        $allowed_status_filters = [ 'published', 'running', 'completed', 'cancelled', 'failed', 'trashed' ];
         if ( ! in_array( $status_filter, $allowed_status_filters, true ) ) {
             $status_filter = '';
         }
@@ -180,7 +157,7 @@ class ORPHANIX_Broken_Scan {
                 <?php wp_nonce_field('orphanix_bulk_action', 'orphanix_bulk_nonce'); ?>
                 <input type="hidden" name="page" value="<?php echo esc_attr( $safe_page_arg ); ?>">
                 <div data-orphanix-style="orphanix-s-0018">
-                    <select name="orphanix_bulk_action">
+                    <select name="orphanix_bulk_action" aria-label="<?php esc_attr_e( 'Bulk actions', 'orphanix-media-cleanup' ); ?>">
                         <option value="">-- <?php esc_html_e('Bulk Actions', 'orphanix-media-cleanup'); ?> --</option>
                         <?php if ( $status_filter !== 'trashed' ) : ?>
                             <option value="trash"><?php esc_html_e('Move to Trash', 'orphanix-media-cleanup'); ?></option>
@@ -189,7 +166,10 @@ class ORPHANIX_Broken_Scan {
                             <option value="delete"><?php esc_html_e('Delete Permanently', 'orphanix-media-cleanup'); ?></option>
                         <?php endif; ?>
                     </select>
-                    <button class="button" type="submit"><?php esc_html_e('Apply', 'orphanix-media-cleanup'); ?></button>
+                    <?php if ( 'trashed' === $status_filter ) : ?>
+                        <label class="orphanix-confirm-delete"><input type="checkbox" name="orphanix_confirm_delete" value="1"> <?php esc_html_e( 'Permanently delete selected reports only', 'orphanix-media-cleanup' ); ?></label>
+                    <?php endif; ?>
+                    <button class="button" type="submit" name="orphanix_apply" value="1"><?php esc_html_e('Apply', 'orphanix-media-cleanup'); ?></button>
                     <span data-orphanix-style="orphanix-s-0019">
                         <label><?php esc_html_e('Status:', 'orphanix-media-cleanup'); ?>
                             <select name="filter_status">
@@ -197,6 +177,7 @@ class ORPHANIX_Broken_Scan {
                                 <option value="published" <?php selected( $status_filter, 'published' ); ?>><?php esc_html_e('Publish', 'orphanix-media-cleanup'); ?></option>
                                 <option value="running" <?php selected( $status_filter, 'running' ); ?>><?php esc_html_e('Running', 'orphanix-media-cleanup'); ?></option>
                                 <option value="completed" <?php selected( $status_filter, 'completed' ); ?>><?php esc_html_e('Completed', 'orphanix-media-cleanup'); ?></option>
+                                <option value="cancelled" <?php selected( $status_filter, 'cancelled' ); ?>><?php esc_html_e( 'Cancelled', 'orphanix-media-cleanup' ); ?></option>
                                 <option value="failed" <?php selected( $status_filter, 'failed' ); ?>><?php esc_html_e('Failed', 'orphanix-media-cleanup'); ?></option>
                                 <option value="trashed" <?php selected( $status_filter, 'trashed' ); ?>><?php esc_html_e('Trashed', 'orphanix-media-cleanup'); ?></option>
                             </select>
@@ -205,10 +186,11 @@ class ORPHANIX_Broken_Scan {
                     </span>
                 </div>
 
-            <table class="widefat striped">
+            <div class="orphanix-table-scroll" tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Scan table', 'orphanix-media-cleanup' ); ?>">
+                <table class="widefat striped">
                 <thead>
                     <tr>
-                        <th data-orphanix-style="orphanix-s-0020"><input type="checkbox" class="orphanix-select-all"></th>
+                        <th data-orphanix-style="orphanix-s-0020"><input type="checkbox" class="orphanix-select-all" aria-label="<?php esc_attr_e( 'Select all', 'orphanix-media-cleanup' ); ?>"></th>
                         <th><a href="<?php echo esc_url( add_query_arg( ['orderby' => 'scan_mode', 'order' => ($current_orderby === 'scan_mode' && 'ASC' === $current_order ? 'DESC' : 'ASC'), 'paged' => 1], $sort_base_url ) ); ?>"><?php esc_html_e('Scan Type','orphanix-media-cleanup'); ?></a></th>
                         <th><a href="<?php echo esc_url( add_query_arg( ['orderby' => 'started_at', 'order' => ($current_orderby === 'started_at' && 'ASC' === $current_order ? 'DESC' : 'ASC'), 'paged' => 1], $sort_base_url ) ); ?>"><?php esc_html_e('Date','orphanix-media-cleanup'); ?></a></th>
                         <th><a href="<?php echo esc_url( add_query_arg( ['orderby' => 'status', 'order' => ($current_orderby === 'status' && 'ASC' === $current_order ? 'DESC' : 'ASC'), 'paged' => 1], $sort_base_url ) ); ?>"><?php esc_html_e('Status','orphanix-media-cleanup'); ?></a></th>
@@ -220,7 +202,7 @@ class ORPHANIX_Broken_Scan {
                     <?php if ($scans): ?>
                         <?php foreach ($scans as $scan): ?>
                             <tr>
-                                <td><input type="checkbox" name="scan_ids[]" value="<?php echo intval($scan->id); ?>"></td>
+                                <td><input type="checkbox" name="scan_ids[]" aria-label="<?php echo esc_attr( $scan->started_at ); ?>" value="<?php echo intval($scan->id); ?>"></td>
                                 <td><?php echo esc_html( ucfirst($scan->scan_mode) ); ?></td>
                                 <td><?php echo esc_html( date_i18n('Y-m-d H:i', strtotime($scan->started_at)) ); ?></td>
                                 <td><span class="orphanix-status-pill <?php echo esc_attr( 'orphanix-status-pill--' . sanitize_html_class( $scan->status ) ); ?>"><?php echo esc_html(ucfirst($scan->status)); ?></span></td>
@@ -241,6 +223,7 @@ class ORPHANIX_Broken_Scan {
                     <?php endif; ?>
                 </tbody>
             </table>
+            </div>
 
             <!-- Pagination -->
             <?php if ( $total_scans > 0 ) : ?>
@@ -336,16 +319,16 @@ class ORPHANIX_Broken_Scan {
                     
                     <div data-orphanix-style="orphanix-s-0028">
                         <!-- Regular Scan -->
-                        <div class="orphanix-scan-option orphanix-scan-regular" onclick="orphanix_select_broken_scan_type('regular')" data-orphanix-style="orphanix-s-0029">
+                        <div class="orphanix-scan-option orphanix-scan-regular" role="button" tabindex="0" aria-pressed="false" onclick="orphanix_select_broken_scan_type('regular')" data-orphanix-style="orphanix-s-0029">
                             <div data-orphanix-style="orphanix-s-0030">
-                                <span data-orphanix-style="orphanix-s-0031">&#10003;</span>
+                                <span data-orphanix-style="orphanix-s-0031" aria-hidden="true"></span>
                                 <h3 data-orphanix-style="orphanix-s-0032"><?php esc_html_e('Regular Scan','orphanix-media-cleanup'); ?></h3>
                             </div>
                             <p data-orphanix-style="orphanix-s-0033"><?php esc_html_e('Scan your WordPress Media Library attachments to detect broken or missing media files.','orphanix-media-cleanup'); ?></p>
                             <ul data-orphanix-style="orphanix-s-0034">
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Checks registered media library attachments','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Verifies if the original media file exists on the server','orphanix-media-cleanup'); ?></li>
-                                <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Detects missing, inaccessible, or corrupted files','orphanix-media-cleanup'); ?></li>
+                                <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Detects missing or unreadable files','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Identifies media with broken references in content','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0036">&#10003;</span><?php esc_html_e('Fast and safe scan with no file changes','orphanix-media-cleanup'); ?></li>
                             </ul>
@@ -355,14 +338,14 @@ class ORPHANIX_Broken_Scan {
                         </div>
 
                         <!-- Deep Scan -->
-                        <div class="orphanix-scan-option orphanix-scan-deep" onclick="orphanix_select_broken_scan_type('deep')" data-orphanix-style="orphanix-s-0040">
+                        <div class="orphanix-scan-option orphanix-scan-deep" role="button" tabindex="0" aria-pressed="false" onclick="orphanix_select_broken_scan_type('deep')" data-orphanix-style="orphanix-s-0040">
                             <div data-orphanix-style="orphanix-s-0030">
                                 <span data-orphanix-style="orphanix-s-0031"></span>
                                 <h3 data-orphanix-style="orphanix-s-0032"><?php esc_html_e('Deep Scan','orphanix-media-cleanup'); ?></h3>
                             </div>
-                            <p data-orphanix-style="orphanix-s-0033"><?php esc_html_e('Perform a comprehensive scan of your uploads directory and content references to detect broken or invalid media usage.','orphanix-media-cleanup'); ?></p>
+                            <p data-orphanix-style="orphanix-s-0033"><?php esc_html_e('Check files and generated sizes, then look for references in content and the database.','orphanix-media-cleanup'); ?></p>
                             <ul data-orphanix-style="orphanix-s-0034">
-                                <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0041">&#10003;</span><?php esc_html_e('Scans all files in the uploads directory','orphanix-media-cleanup'); ?></li>
+                                <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0041">&#10003;</span><?php esc_html_e('Checks Media Library files and their generated sizes','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0041">&#10003;</span><?php esc_html_e('Detects media references pointing to missing files','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0041">&#10003;</span><?php esc_html_e('Checks content, custom fields, and supported plugins','orphanix-media-cleanup'); ?></li>
                                 <li data-orphanix-style="orphanix-s-0035"><span data-orphanix-style="orphanix-s-0041">&#10003;</span><?php esc_html_e('Identifies broken URLs, missing files, and orphaned references','orphanix-media-cleanup'); ?></li>
@@ -460,7 +443,7 @@ class ORPHANIX_Broken_Scan {
                 <!-- Step 5: Results -->
                 <div class="orphanix-step" data-step="5" data-orphanix-style="orphanix-s-0039">
                     <h2><?php esc_html_e('Step 5: Results','orphanix-media-cleanup'); ?></h2>
-                    <h3 data-orphanix-style="orphanix-s-0052">&check; <?php esc_html_e('Scan Completed Successfully!','orphanix-media-cleanup'); ?></h3>
+                    <h3 data-orphanix-style="orphanix-s-0119">&#10003; <?php esc_html_e('Scan Completed Successfully!','orphanix-media-cleanup'); ?></h3>
                     
                     <div id="orphanix-broken-results-summary"></div>
 
@@ -488,8 +471,8 @@ class ORPHANIX_Broken_Scan {
             jQuery('#orphanix-broken-scan-type').val(type);
 
             // Update UI
-            jQuery('.orphanix-scan-option').removeClass('selected');
-            jQuery('.orphanix-scan-' + type).addClass('selected');
+            jQuery('.orphanix-scan-option').removeClass('selected').attr('aria-pressed', 'false');
+            jQuery('.orphanix-scan-' + type).addClass('selected').attr('aria-pressed', 'true');
 
             // Enable next button
             jQuery('button[onclick="orphanix_next_broken_step(1)"]').prop('disabled', false);
@@ -498,18 +481,18 @@ class ORPHANIX_Broken_Scan {
         function orphanix_next_broken_step(current) {
             if (current === 1) {
                 orphanix_load_broken_settings();
-                jQuery('.orphanix-step').hide();
-                jQuery('[data-step="2"]').show();
+                jQuery('#orphanix-wizard .orphanix-step').hide();
+                jQuery('#orphanix-wizard [data-step="2"]').show().attr('tabindex', '-1').trigger('focus');
             } else if (current === 2) {
                 orphanix_load_broken_confirm();
-                jQuery('.orphanix-step').hide();
-                jQuery('[data-step="3"]').show();
+                jQuery('#orphanix-wizard .orphanix-step').hide();
+                jQuery('#orphanix-wizard [data-step="3"]').show().attr('tabindex', '-1').trigger('focus');
             }
         }
 
         function orphanix_prev_broken_step(current) {
-            jQuery('.orphanix-step').hide();
-            jQuery('[data-step="' + (current - 1) + '"]').show();
+            jQuery('#orphanix-wizard .orphanix-step').hide();
+            jQuery('#orphanix-wizard [data-step="' + (current - 1) + '"]').show().attr('tabindex', '-1').trigger('focus');
         }
 
         function orphanix_load_broken_settings() {
@@ -521,63 +504,63 @@ class ORPHANIX_Broken_Scan {
             return `
                 <div data-orphanix-style="orphanix-s-0053">
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_featured" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_featured" name="scan_featured" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_featured" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Featured Images','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Check featured image attachment integrity.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_content" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_content" name="scan_content" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_content" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Post Content','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Scan post content for broken media references.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_custom_fields" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_custom_fields" name="scan_custom_fields" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_custom_fields" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Custom Fields','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Scan custom fields for broken media references.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_image_sizes" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_image_sizes" name="scan_image_sizes" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_image_sizes" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Generated Image Sizes','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Check all registered image size files.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0060">
-                        <input type="checkbox" name="scan_page_builders" value="1" disabled data-orphanix-style="orphanix-s-0061">
+                        <input type="checkbox" id="orphanix-scan_page_builders" name="scan_page_builders" value="1" disabled data-orphanix-style="orphanix-s-0061">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0062">
+                            <label for="orphanix-scan_page_builders" data-orphanix-style="orphanix-s-0062">
                                 <strong data-orphanix-style="orphanix-s-0063"><?php esc_html_e('Page Builder Content','orphanix-media-cleanup'); ?> </strong>
                                 <small data-orphanix-style="orphanix-s-0064"><?php esc_html_e('Available in Deep Scan only','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="http_validation" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-http_validation" name="http_validation" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-http_validation" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('HTTP URL Validation','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Verify media URLs return valid HTTP status.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0060">
-                        <input type="checkbox" name="scan_theme_files" value="1" disabled data-orphanix-style="orphanix-s-0061">
+                        <input type="checkbox" id="orphanix-scan_theme_files" name="scan_theme_files" value="1" disabled data-orphanix-style="orphanix-s-0061">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0062">
+                            <label for="orphanix-scan_theme_files" data-orphanix-style="orphanix-s-0062">
                                 <strong data-orphanix-style="orphanix-s-0063"><?php esc_html_e('Scan Theme Files','orphanix-media-cleanup'); ?> </strong>
                                 <small data-orphanix-style="orphanix-s-0064"><?php esc_html_e('Available in Deep Scan only','orphanix-media-cleanup'); ?></small>
                             </label>
@@ -591,65 +574,65 @@ class ORPHANIX_Broken_Scan {
             return `
                 <div data-orphanix-style="orphanix-s-0053">
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_featured" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_featured" name="scan_featured" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_featured" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Featured Images','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Check featured image attachment integrity.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_content" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_content" name="scan_content" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_content" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Post Content','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Scan post content for broken media references (includes Pods, WooCommerce, Sliders, Widgets, Menus).','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_custom_fields" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_custom_fields" name="scan_custom_fields" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_custom_fields" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Custom Fields','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Scan custom fields for broken media references (includes ACF Fields, Meta Box).','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_image_sizes" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_image_sizes" name="scan_image_sizes" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_image_sizes" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Generated Image Sizes','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Check all registered image size files.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="scan_page_builders" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_page_builders" name="scan_page_builders" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_page_builders" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Page Builder Content','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Scan page builder content (includes Gutenberg Blocks, Elementor, Divi Builder, WPBakery).','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0054">
-                        <input type="checkbox" name="http_validation" value="1" checked data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-http_validation" name="http_validation" value="1" checked data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-http_validation" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('HTTP URL Validation','orphanix-media-cleanup'); ?></strong>
                                 <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Verify media URLs return valid HTTP status.','orphanix-media-cleanup'); ?></small>
                             </label>
                         </div>
                     </div>
                     <div data-orphanix-style="orphanix-s-0065">
-                        <input type="checkbox" name="scan_theme_files" value="1" data-orphanix-style="orphanix-s-0055">
+                        <input type="checkbox" id="orphanix-scan_theme_files" name="scan_theme_files" value="1" <?php disabled( empty( get_option( 'orphanix_scan_compat', array() )['scan_theme_files'] ) ); ?> data-orphanix-style="orphanix-s-0055">
                         <div data-orphanix-style="orphanix-s-0056">
-                            <label data-orphanix-style="orphanix-s-0057">
+                            <label for="orphanix-scan_theme_files" data-orphanix-style="orphanix-s-0057">
                                 <strong data-orphanix-style="orphanix-s-0058"><?php esc_html_e('Scan Theme Files','orphanix-media-cleanup'); ?> !</strong>
-                                <small data-orphanix-style="orphanix-s-0059"><?php esc_html_e('Advanced: scan active theme files for media references (read-only, may be slow).','orphanix-media-cleanup'); ?></small>
+                                <small data-orphanix-style="orphanix-s-0059"><?php echo empty( get_option( 'orphanix_scan_compat', array() )['scan_theme_files'] ) ? esc_html__( 'Enable Theme Files in Orphanix Settings to use this check.', 'orphanix-media-cleanup' ) : esc_html__( 'Check theme files for media references.', 'orphanix-media-cleanup' ); ?></small>
                             </label>
                         </div>
                     </div>
@@ -777,8 +760,11 @@ class ORPHANIX_Broken_Scan {
         }
 
         function orphanix_start_broken_scan() {
-            jQuery('.orphanix-step').hide();
-            jQuery('[data-step="4"]').show();
+            var startButton = jQuery('#orphanix-wizard button[onclick="orphanix_start_broken_scan()"]');
+            if (startButton.prop('disabled')) return;
+            startButton.prop('disabled', true);
+            jQuery('#orphanix-wizard .orphanix-step').hide();
+            jQuery('#orphanix-wizard [data-step="4"]').show().attr('tabindex', '-1').trigger('focus');
 
             jQuery.ajax({
                 url: ajaxurl,
@@ -794,12 +780,17 @@ class ORPHANIX_Broken_Scan {
                     if (response.success) {
                         orphanix_broken_current_scan_id = response.data.scan_id;
                         orphanix_poll_broken_scan_progress();
+                    } else {
+                        orphanix_broken_scan_error();
                     }
                 },
-                error: function() {
-                    alert('Error starting scan');
-                }
+                error: orphanix_broken_scan_error
             });
+        }
+
+        function orphanix_broken_scan_error() {
+            window.alert('<?php echo esc_js( __( 'Scan interrupted. Check the scan list for its latest status.', 'orphanix-media-cleanup' ) ); ?>');
+            window.location.href = <?php echo wp_json_encode( admin_url( 'admin.php?page=orphanix-broken' ) ); ?>;
         }
 
         function orphanix_poll_broken_scan_progress() {
@@ -821,37 +812,26 @@ class ORPHANIX_Broken_Scan {
                         jQuery('#orphanix-broken-remaining-files').text(data.total - data.processed);
                         jQuery('#orphanix-broken-current-file-name').text(data.current_file || 'Processing...');
 
-                        // Compute ETA if possible
-                        if (data.started_at && data.processed && data.total && data.processed > 0 && data.processed < data.total) {
-                            var now = Math.floor(Date.now() / 1000);
-                            var elapsed = Math.max(1, now - parseInt(data.started_at, 10));
-                            var rate = data.processed / elapsed; // items per second
-                            if (rate > 0) {
-                                var remaining = data.total - data.processed;
-                                var estSeconds = Math.round(remaining / rate);
-                                jQuery('#orphanix-broken-eta').text(orphanix_format_seconds(estSeconds));
-                            } else {
-                                jQuery('#orphanix-broken-eta').text('--');
-                            }
-                        } else if (data.status === 'completed') {
-                            jQuery('#orphanix-broken-eta').text('00:00:00');
-                        } else {
-                            jQuery('#orphanix-broken-eta').text('--');
-                        }
+                        jQuery('#orphanix-broken-eta').text(data.eta || '--');
 
                         if (data.status === 'completed') {
                             orphanix_show_broken_results(data);
                         } else if (data.status === 'running') {
                             setTimeout(orphanix_poll_broken_scan_progress, 1000);
+                        } else {
+                            orphanix_broken_scan_error();
                         }
+                    } else {
+                        orphanix_broken_scan_error();
                     }
-                }
+                },
+                error: orphanix_broken_scan_error
             });
         }
 
         function orphanix_show_broken_results(data) {
-            jQuery('.orphanix-step').hide();
-            jQuery('[data-step="5"]').show();
+            jQuery('#orphanix-wizard .orphanix-step').hide();
+            jQuery('#orphanix-wizard [data-step="5"]').show().attr('tabindex', '-1').trigger('focus');
 
             var html = `
                 <div data-orphanix-style="orphanix-s-0079">
@@ -864,8 +844,8 @@ class ORPHANIX_Broken_Scan {
                         <p data-orphanix-style="orphanix-s-0081">${data.in_library || 0}</p>
                     </div>
                     <div data-orphanix-style="orphanix-s-0080">
-                        <h4 data-orphanix-style="orphanix-s-0006">` + '<?php echo esc_js( __( 'Used (Not in Media)', 'orphanix-media-cleanup' ) ); ?>' + `</h4>
-                        <p data-orphanix-style="orphanix-s-0081">${data.used_not_in_library || 0}</p>
+                        <h4 data-orphanix-style="orphanix-s-0006">` + '<?php echo esc_js( __( 'Valid Files', 'orphanix-media-cleanup' ) ); ?>' + `</h4>
+                        <p data-orphanix-style="orphanix-s-0081">${data.used || 0}</p>
                     </div>
                     <div data-orphanix-style="orphanix-s-0080">
                         <h4 data-orphanix-style="orphanix-s-0006">` + '<?php echo esc_js( __( 'Broken/Missing', 'orphanix-media-cleanup' ) ); ?>' + `</h4>
@@ -875,7 +855,8 @@ class ORPHANIX_Broken_Scan {
             `;
 
             jQuery('#orphanix-broken-results-summary').html(html);
-            jQuery('#orphanix-broken-view-results-btn').attr('href', '<?php echo esc_url( add_query_arg(['action' => 'results', 'scan_id' => ''], admin_url('admin.php?page=orphanix-broken')) ); ?>' + orphanix_broken_current_scan_id);
+
+            jQuery('#orphanix-broken-view-results-btn').attr('href', <?php echo wp_json_encode( admin_url( 'admin.php?page=orphanix-broken&action=results&scan_id=' ) ); ?> + orphanix_broken_current_scan_id);
         }
 
         function orphanix_cancel_broken_scan() {
@@ -893,17 +874,8 @@ class ORPHANIX_Broken_Scan {
             });
         }
 
-        function orphanix_format_seconds(sec) {
-            sec = parseInt(sec, 10);
-            if (isNaN(sec) || sec < 0) return '--';
-            var h = Math.floor(sec / 3600);
-            var m = Math.floor((sec % 3600) / 60);
-            var s = sec % 60;
-            return ('0' + h).slice(-2) + ':' + ('0' + m).slice(-2) + ':' + ('0' + s).slice(-2);
-        }
-
         function orphanix_start_new_broken_scan() {
-            window.location.href = '<?php echo esc_url( wp_nonce_url( add_query_arg('action', 'wizard', admin_url('admin.php?page=orphanix-broken')), 'orphanix_broken_wizard' ) ); ?>';
+            window.location.href = <?php echo wp_json_encode( add_query_arg( '_wpnonce', wp_create_nonce( 'orphanix_broken_wizard' ), admin_url( 'admin.php?page=orphanix-broken&action=wizard' ) ) ); ?>;
         }
 
         // Delete scan
@@ -936,14 +908,16 @@ class ORPHANIX_Broken_Scan {
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $scan = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}orphanix_scans WHERE id = %d", $scan_id));
-        if (!$scan) {
+        if ( ! $scan || 'broken' !== $scan->scan_type || 'trashed' === $scan->status ) {
             echo '<div class="wrap"><p>' . esc_html__( 'Scan not found', 'orphanix-media-cleanup' ) . '</p></div>';
             return;
         }
-        nocache_headers();
+        if ( ! headers_sent() ) {
+            nocache_headers();
+        }
 
         if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'] ) {
-            $posted_bulk_nonce = isset( $_POST['orphanix_bulk_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['orphanix_bulk_nonce'] ) ) : '';
+            check_admin_referer( 'orphanix_bulk_action', 'orphanix_bulk_nonce' );
             $allowed_order_tokens = array( 'id', 'attachment_id', 'file_path', 'directory_type', 'file_size', 'status' );
             $posted_orderby = isset( $_POST['orderby'] ) ? sanitize_key( wp_unslash( $_POST['orderby'] ) ) : '';
             $posted_order = isset( $_POST['order'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_POST['order'] ) ) ) : 'DESC';
@@ -953,37 +927,12 @@ class ORPHANIX_Broken_Scan {
             $results_order_override = $posted_order;
 
             $filter_status = isset( $_POST['filter_status'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_status'] ) ) : '';
-            $allowed_result_filters = array( 'published', 'alt_tag_missing', 'in_media_library', 'not_in_media_library', 'used', 'not_used', 'orphan', 'trashed' );
+            $allowed_result_filters = array( 'published', 'alt_tag_missing', 'in_media_library', 'not_in_media_library', 'valid', 'broken', 'broken_partial', 'trashed' );
             if ( ! in_array( $filter_status, $allowed_result_filters, true ) ) {
                 $filter_status = '';
             }
             $status_filter_override = $filter_status;
-            $did_process_bulk_action = false;
-
-            if ( current_user_can( 'manage_options' ) && ! empty( $posted_bulk_nonce ) && wp_verify_nonce( $posted_bulk_nonce, 'orphanix_bulk_action' ) ) {
-                $bulk_action = isset( $_POST['orphanix_bulk_action'] ) ? sanitize_text_field( wp_unslash( $_POST['orphanix_bulk_action'] ) ) : '';
-                $item_ids = isset( $_POST['item_ids'] ) && is_array( $_POST['item_ids'] ) ? array_map( 'absint', wp_unslash( $_POST['item_ids'] ) ) : array();
-
-                if ( 'trash' === $bulk_action && ! empty( $item_ids ) ) {
-                    foreach ( $item_ids as $iid ) {
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->update( "{$wpdb->prefix}orphanix_scan_items", array( 'status' => 'trashed' ), array( 'id' => $iid ) );
-                    }
-                    $did_process_bulk_action = true;
-                } elseif ( 'delete' === $bulk_action && ! empty( $item_ids ) ) {
-                    $repo = new ORPHANIX_Scan_Items_Repository();
-                    foreach ( $item_ids as $iid ) {
-                        $repo->delete_item_with_attachment( $iid );
-                    }
-                    $did_process_bulk_action = true;
-                } elseif ( 'restore' === $bulk_action && ! empty( $item_ids ) ) {
-                    foreach ( $item_ids as $iid ) {
-                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->update( "{$wpdb->prefix}orphanix_scan_items", array( 'status' => '' ), array( 'id' => $iid ) );
-                    }
-                    $did_process_bulk_action = true;
-                }
-            }
+            $did_process_bulk_action = ORPHANIX_Admin_Menu::apply_bulk_action( 'broken', $scan_id );
 
             $did_request_filter = isset( $_POST['filter_action'] ) && 'filter' === sanitize_key( wp_unslash( $_POST['filter_action'] ) );
             if ( $did_process_bulk_action || $did_request_filter ) {
@@ -1025,7 +974,7 @@ class ORPHANIX_Broken_Scan {
         $results_order       = ( null !== $results_order_override ) ? $results_order_override : ( ( 'ASC' === $results_order_raw ) ? 'ASC' : 'DESC' );
         // Filter by status
         $status_filter = ( null !== $status_filter_override ) ? $status_filter_override : ( isset( $_GET['filter_status'] ) ? sanitize_text_field( wp_unslash( $_GET['filter_status'] ) ) : '' );
-        $allowed_result_filters = [ 'published', 'alt_tag_missing', 'in_media_library', 'not_in_media_library', 'used', 'not_used', 'orphan', 'trashed' ];
+        $allowed_result_filters = [ 'published', 'alt_tag_missing', 'in_media_library', 'not_in_media_library', 'valid', 'broken', 'broken_partial', 'trashed' ];
         if ( ! in_array( $status_filter, $allowed_result_filters, true ) ) {
             $status_filter = '';
         }
@@ -1035,10 +984,11 @@ class ORPHANIX_Broken_Scan {
         $where_parts = array( 'scan_id = %d' );
         $where_args  = array( $scan_id );
 
-        if ( 'published' === $status_filter ) {
+        if ( 'trashed' !== $status_filter ) {
             $where_parts[] = 'status != %s';
             $where_args[]  = 'trashed';
-        } elseif ( 'alt_tag_missing' === $status_filter ) {
+        }
+        if ( 'alt_tag_missing' === $status_filter ) {
             $where_parts[] = "(alt_text IS NULL OR alt_text = '')";
         } elseif ( 'in_media_library' === $status_filter ) {
             $where_parts[] = 'directory_type = %s';
@@ -1046,15 +996,9 @@ class ORPHANIX_Broken_Scan {
         } elseif ( 'not_in_media_library' === $status_filter ) {
             $where_parts[] = 'directory_type != %s';
             $where_args[]  = 'media';
-        } elseif ( 'used' === $status_filter ) {
+        } elseif ( in_array( $status_filter, [ 'valid', 'broken', 'broken_partial' ], true ) ) {
             $where_parts[] = 'status = %s';
-            $where_args[]  = 'used';
-        } elseif ( 'not_used' === $status_filter ) {
-            $where_parts[] = 'status = %s';
-            $where_args[]  = 'not_used';
-        } elseif ( 'orphan' === $status_filter ) {
-            $where_parts[] = 'status = %s';
-            $where_args[]  = 'orphan';
+            $where_args[]  = $status_filter;
         } elseif ( 'trashed' === $status_filter ) {
             $where_parts[] = 'status = %s';
             $where_args[]  = 'trashed';
@@ -1130,7 +1074,7 @@ class ORPHANIX_Broken_Scan {
                 <input type="hidden" name="orderby" value="<?php echo esc_attr( $results_orderby ); ?>">
                 <input type="hidden" name="order" value="<?php echo esc_attr( $results_order ); ?>">
                 <div data-orphanix-style="orphanix-s-0018">
-                    <select name="orphanix_bulk_action">
+                    <select name="orphanix_bulk_action" aria-label="<?php esc_attr_e( 'Bulk actions', 'orphanix-media-cleanup' ); ?>">
                         <option value="">-- <?php esc_html_e('Bulk Actions', 'orphanix-media-cleanup'); ?> --</option>
                         <?php if ( $status_filter !== 'trashed' ) : ?>
                             <option value="trash"><?php esc_html_e('Move to Trash', 'orphanix-media-cleanup'); ?></option>
@@ -1139,7 +1083,10 @@ class ORPHANIX_Broken_Scan {
                             <option value="delete"><?php esc_html_e('Delete Permanently', 'orphanix-media-cleanup'); ?></option>
                         <?php endif; ?>
                     </select>
-                    <button class="button" type="submit"><?php esc_html_e('Apply', 'orphanix-media-cleanup'); ?></button>
+                    <?php if ( 'trashed' === $status_filter ) : ?>
+                        <label class="orphanix-confirm-delete"><input type="checkbox" name="orphanix_confirm_delete" value="1"> <?php esc_html_e( 'Permanently delete selected media and files', 'orphanix-media-cleanup' ); ?></label>
+                    <?php endif; ?>
+                    <button class="button" type="submit" name="orphanix_apply" value="1"><?php esc_html_e('Apply', 'orphanix-media-cleanup'); ?></button>
                     <span data-orphanix-style="orphanix-s-0019">
                         <label><?php esc_html_e('Filter:', 'orphanix-media-cleanup'); ?>
                             <select name="filter_status">
@@ -1148,9 +1095,9 @@ class ORPHANIX_Broken_Scan {
                                 <option value="alt_tag_missing" <?php selected( $status_filter, 'alt_tag_missing' ); ?>><?php esc_html_e('Alt Tag Missing', 'orphanix-media-cleanup'); ?></option>
                                 <option value="in_media_library" <?php selected( $status_filter, 'in_media_library' ); ?>><?php esc_html_e('In Media Library', 'orphanix-media-cleanup'); ?></option>
                                 <option value="not_in_media_library" <?php selected( $status_filter, 'not_in_media_library' ); ?>><?php esc_html_e('Not in Media Library', 'orphanix-media-cleanup'); ?></option>
-                                <option value="used" <?php selected( $status_filter, 'used' ); ?>><?php esc_html_e('Used', 'orphanix-media-cleanup'); ?></option>
-                                <option value="not_used" <?php selected( $status_filter, 'not_used' ); ?>><?php esc_html_e('Not Used', 'orphanix-media-cleanup'); ?></option>
-                                <option value="orphan" <?php selected( $status_filter, 'orphan' ); ?>><?php esc_html_e('Orphan', 'orphanix-media-cleanup'); ?></option>
+                                <option value="valid" <?php selected( $status_filter, 'valid' ); ?>><?php esc_html_e( 'Valid', 'orphanix-media-cleanup' ); ?></option>
+                                <option value="broken" <?php selected( $status_filter, 'broken' ); ?>><?php esc_html_e( 'Broken', 'orphanix-media-cleanup' ); ?></option>
+                                <option value="broken_partial" <?php selected( $status_filter, 'broken_partial' ); ?>><?php esc_html_e( 'Missing sizes', 'orphanix-media-cleanup' ); ?></option>
                                 <option value="trashed" <?php selected( $status_filter, 'trashed' ); ?>><?php esc_html_e('Trashed', 'orphanix-media-cleanup'); ?></option>
                             </select>
                         </label>
@@ -1158,10 +1105,11 @@ class ORPHANIX_Broken_Scan {
                     </span>
                 </div>
 
-            <table class="widefat striped" data-orphanix-style="orphanix-s-0082">
+            <div class="orphanix-table-scroll" tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Scan table', 'orphanix-media-cleanup' ); ?>">
+                <table class="widefat striped" data-orphanix-style="orphanix-s-0082">
                     <thead>
                         <tr>
-                            <th data-orphanix-style="orphanix-s-0020"><input type="checkbox" class="orphanix-select-all"></th>
+                            <th data-orphanix-style="orphanix-s-0020"><input type="checkbox" class="orphanix-select-all" aria-label="<?php esc_attr_e( 'Select all', 'orphanix-media-cleanup' ); ?>"></th>
                             <th data-orphanix-style="orphanix-s-0083"><?php esc_html_e('Thumb', 'orphanix-media-cleanup'); ?></th>
                             <th><a href="<?php echo esc_url( add_query_arg( array( 'orderby' => 'id', 'order' => ( 'id' === $results_orderby && 'ASC' === $results_order ) ? 'DESC' : 'ASC', 'paged' => 1 ), $results_base_url ) ); ?>"><?php esc_html_e('ID', 'orphanix-media-cleanup'); ?></a></th>
                             <th><?php esc_html_e('Title', 'orphanix-media-cleanup'); ?></th>
@@ -1178,13 +1126,13 @@ class ORPHANIX_Broken_Scan {
                             foreach ( $items as $item ) : 
                                 $thumbnail = '';
                                 if ( ! empty( $item->file_url ) && preg_match( '/\.(jpg|jpeg|png|gif|webp)$/i', $item->file_url ) ) {
-                                    $thumbnail = '<img src="' . esc_url( $item->file_url ) . '" data-orphanix-style="orphanix-s-0084" />';
+                                    $thumbnail = '<img alt="" loading="lazy" src="' . esc_url( $item->file_url ) . '" data-orphanix-style="orphanix-s-0084" />';
                                 } else {
                                     $thumbnail = '&mdash;';
                                 }
                         ?>
                             <tr>
-                                <td><input type="checkbox" name="item_ids[]" value="<?php echo esc_attr( $item->id ); ?>" /></td>
+                                <td><input type="checkbox" name="item_ids[]" aria-label="<?php echo esc_attr( basename( $item->file_path ) ); ?>" value="<?php echo esc_attr( $item->id ); ?>" /></td>
                                 <td><?php echo wp_kses_post( $thumbnail ); ?></td>
                                 <td><?php echo esc_html( (string) $item->id ); ?></td>
                                 <td><?php echo esc_html( basename( $item->file_path ) ); ?></td>
@@ -1205,6 +1153,7 @@ class ORPHANIX_Broken_Scan {
                         <?php endif; ?>
                     </tbody>
                 </table>
+            </div>
 
                 <!-- Pagination -->
                 <?php if ( $total_items > 0 ) : ?>
@@ -1294,12 +1243,16 @@ class ORPHANIX_Broken_Scan {
         $post_ids = $context['post_ids'] ?? [];
         $sources = $context['sources'] ?? [];
 
+        $issues = array_filter( (array) ( $context['issues'] ?? [] ), 'is_string' );
+        $diagnosis = $issues ? '<div>' . esc_html( implode( ' · ', $issues ) ) . '</div>' : '';
         if ( empty( $post_ids ) && empty( $sources ) ) {
-            return '<span data-orphanix-style="orphanix-s-0087">Orphan</span>';
+            return $diagnosis ?: '&ndash;';
         }
 
         // Source label map
         $source_map = [
+            'custom_logo' => [ __( 'Site Logo', 'orphanix-media-cleanup' ), '#455a64' ],
+            'site_icon' => [ __( 'Site Icon', 'orphanix-media-cleanup' ), '#455a64' ],
             'featured_image' => ['Featured Image', '#e74c3c'],
             'post_content' => ['Post Content', '#3498db'],
             'custom_field' => ['Custom Field', '#9b59b6'],
@@ -1318,7 +1271,7 @@ class ORPHANIX_Broken_Scan {
             'deep_db' => ['Database', '#2c3e50'],
         ];
 
-        $html = '<div data-orphanix-style="orphanix-s-0088">';
+        $html = $diagnosis . '<div data-orphanix-style="orphanix-s-0088">';
 
         // Separate numeric post IDs from table names
         $numeric_post_ids = [];

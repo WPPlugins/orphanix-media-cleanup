@@ -7,76 +7,86 @@
  */
 class ORPHANIX_Deep_DB_Detector implements ORPHANIX_Usage_Detector {
 
+    private $search_columns;
+
     public function detect( $attachment_id, $file_url ) {
         global $wpdb;
 
-        if ( empty( $file_url ) ) {
-            return [
-                'used' => false,
-                'used_by' => [],
-                'source' => 'deep_db'
-            ];
-        }
-
-        $patterns = array_filter([
-            $file_url,
-            basename($file_url),
-        ]);
-
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $tables = $wpdb->get_col('SHOW TABLES');
+        $filename = wp_basename( (string) wp_parse_url( $file_url, PHP_URL_PATH ) );
         $used_by = [];
-
-        foreach ( $tables as $table ) {
-            $validated_table = $this->validate_table_identifier( $table, $wpdb->prefix );
-            if ( ! $validated_table ) {
-                continue;
-            }
-
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $columns = $wpdb->get_results( "SHOW COLUMNS FROM `{$validated_table}`" );
-            if ( empty( $columns ) ) {
-                continue;
-            }
-
-            foreach ( $columns as $column ) {
-                $validated_column = $this->validate_column_identifier( $column->Field );
-                if ( ! $validated_column ) {
-                    continue;
-                }
-
-                $type = strtolower( $column->Type );
-                if ( strpos( $type, 'char' ) === false && strpos( $type, 'text' ) === false ) {
-                    continue;
-                }
-
-                foreach ( $patterns as $pattern ) {
-                    // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared
-                    $sql = 'SELECT 1 FROM `' . $validated_table . '` WHERE `' . $validated_column . '` LIKE %s LIMIT 1';
-                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
-                    $found = $wpdb->get_var(
-                        $wpdb->prepare(
-                            $sql,
-                            '%' . $wpdb->esc_like( $pattern ) . '%'
-                        )
-                    );
-                    // phpcs:enable WordPress.DB.PreparedSQL.NotPrepared
-
-                    if ( $found ) {
-                        $used_by[] = $validated_table;
-                        break 2;
-                    }
-                }
-            }
+        if ( '' === $filename ) {
+            return [ 'used' => false, 'used_by' => [], 'source' => 'deep_db' ];
         }
 
-        $used_by = array_values( array_unique( $used_by ) );
+        // Keep LIKE as the inexpensive prefilter. A suffix such as "other-logo.jpg"
+        // must not override a negative builder result for "logo.jpg".
+        $like = '%' . $wpdb->esc_like( $filename ) . '%';
+        $pattern = ORPHANIX_Content_Detector::filename_pattern( $file_url );
+        foreach ( $this->get_search_columns() as $table => $columns ) {
+            $clauses = [];
+            $args = [];
+            foreach ( $columns as $column ) {
+                $clauses[] = "(`{$column}` LIKE %s AND `{$column}` REGEXP %s)";
+                $args[] = $like;
+                $args[] = $pattern;
+            }
+            $where = '(' . implode( ' OR ', $clauses ) . ')';
+
+            // The attachment record, its stored file details and transient
+            // scan progress refer to the file even when no content uses it.
+            if ( $table === $wpdb->posts ) {
+                $where .= " AND ID <> %d AND post_type <> 'revision' AND post_status NOT IN ('trash','auto-draft')";
+                $args[] = $attachment_id;
+            } elseif ( $table === $wpdb->postmeta ) {
+                $where .= " AND post_id <> %d AND meta_key NOT IN ('_wp_attached_file','_wp_attachment_metadata','_wp_attachment_backup_sizes')";
+                $args[] = $attachment_id;
+            } elseif ( $table === $wpdb->options ) {
+                $where .= ' AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s';
+                $args[] = $wpdb->esc_like( '_transient_' ) . '%';
+                $args[] = $wpdb->esc_like( '_site_transient_' ) . '%';
+                $args[] = $wpdb->esc_like( 'orphanix_' ) . '%';
+            }
+
+            // Each validated column contributes a LIKE and REGEXP pair of placeholders.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+            if ( $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM `{$table}` WHERE {$where} LIMIT 1", $args ) ) ) {
+                $used_by[] = $table;
+            }
+        }
 
         return [
             'used' => ! empty( $used_by ),
             'used_by' => $used_by,
             'source' => 'deep_db'
         ];
+    }
+
+    // Resolve the schema once per detector, not once per attachment.
+    private function get_search_columns() {
+        global $wpdb;
+        if ( isset( $this->search_columns ) ) {
+            return $this->search_columns;
+        }
+
+        $this->search_columns = [];
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $tables = $wpdb->get_col( 'SHOW TABLES' );
+        foreach ( $tables as $name ) {
+            $table = $this->validate_table_identifier( $name, $wpdb->prefix );
+            if ( ! $table || 0 === strpos( $table, $wpdb->prefix . 'orphanix_' ) ) {
+                continue;
+            }
+
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $columns = $wpdb->get_results( "SHOW COLUMNS FROM `{$table}`" );
+            foreach ( $columns as $column ) {
+                $field = $this->validate_column_identifier( $column->Field );
+                if ( $field && preg_match( '/char|text/i', $column->Type ) ) {
+                    $this->search_columns[ $table ][] = $field;
+                }
+            }
+        }
+        return $this->search_columns;
     }
 
     public function get_name() {
@@ -118,4 +128,3 @@ class ORPHANIX_Deep_DB_Detector implements ORPHANIX_Usage_Detector {
         return $column_name;
     }
 }
-

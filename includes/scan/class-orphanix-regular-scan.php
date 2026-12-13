@@ -148,7 +148,7 @@ class ORPHANIX_Regular_Scan {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $wpdb->update("{$wpdb->prefix}orphanix_scans", [
             'total_files' => $total,
-        ], ['id' => $scan_id]);
+        ], ['id' => $scan_id, 'status' => 'running']);
 
         if ( class_exists( 'ORPHANIX_Logger' ) ) {
             ORPHANIX_Logger::log( 'Regular Scan - Starting to process attachments' );
@@ -180,6 +180,10 @@ class ORPHANIX_Regular_Scan {
                 }
             }
 
+            if (!$this->manager->is_running($scan_id)) {
+                return $scan_id;
+            }
+
             $this->manager->add_item($scan_id, [
                 'attachment_id' => $attachment_id,
                 'file_path'     => $file,
@@ -202,7 +206,7 @@ class ORPHANIX_Regular_Scan {
                     'total' => $total,
                     'processed' => $processed,
                     'percentage' => $percentage,
-                    'current_file' => basename($file),
+                    'current_file' => $file ? basename($file) : '',
                     'started_at' => $started_at,
                     'used' => $used,
                     'orphan' => $orphan + $unused,
@@ -217,7 +221,7 @@ class ORPHANIX_Regular_Scan {
                     'processed_files' => $processed,
                     'used_files' => $used,
                     'orphan_files' => $orphan + $unused,
-                ], ['id' => $scan_id]);
+                ], ['id' => $scan_id, 'status' => 'running']);
             }
         }
 
@@ -225,11 +229,14 @@ class ORPHANIX_Regular_Scan {
             ORPHANIX_Logger::log( 'Regular Scan - Finished processing, completing scan' );
         }
 
-        $this->manager->complete_scan($scan_id, [
+        $completed = $this->manager->complete_scan($scan_id, [
             'processed' => $processed,
             'used'      => $used,
             'orphan'    => $orphan + $unused,
         ]);
+        if (!$completed) {
+            return $scan_id;
+        }
 
         if ( class_exists( 'ORPHANIX_Logger' ) ) {
             ORPHANIX_Logger::log( 'Regular Scan Completed', [
@@ -292,4 +299,3 @@ class ORPHANIX_Regular_Scan {
         return $resolver->resolve($detector_results);
     }
 }
-

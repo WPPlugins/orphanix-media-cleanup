@@ -20,6 +20,10 @@ class ORPHANIX_Detector_Registry {
      * Load enabled detectors based on settings
      */
     private function load_detectors() {
+        // Site identity images may only be stored as option IDs.
+        require_once __DIR__ . '/../detectors/class-orphanix-site-identity-detector.php';
+        $this->detectors[] = new ORPHANIX_Site_Identity_Detector();
+
         // Core detectors (controlled by scan settings)
         if ( ! empty( $this->settings['featured'] ) ) {
             $this->detectors[] = new ORPHANIX_Featured_Image_Detector();

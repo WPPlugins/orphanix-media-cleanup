@@ -57,8 +57,8 @@ if ( defined('WP_CLI') && WP_CLI ) {
 
         private function broken_scan($assoc_args) {
             $type = $assoc_args['type'] ?? 'regular';
-            $scan = new ORPHANIX_Broken_Scan();
-            $scan_id = $scan->run(['type'=>$type]);
+            $scan = new ORPHANIX_Broken_Scan_Engine();
+            $scan_id = $scan->run(['scan_mode'=>$type]);
             WP_CLI::success("Broken scan started. ID: $scan_id");
         }
 

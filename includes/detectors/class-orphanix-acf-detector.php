@@ -19,14 +19,15 @@ class ORPHANIX_ACF_Detector implements ORPHANIX_Usage_Detector {
             ];
         }
 
-        // Search ACF fields (meta_key pattern: field_*)
+        // ACF stores the field key under "_{name}" and the media ID under "{name}".
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $results = $wpdb->get_col( $wpdb->prepare(
-            "SELECT post_id FROM {$wpdb->postmeta} 
-             WHERE meta_key LIKE %s 
-             AND meta_value = %d",
-            'field_%',
-            $attachment_id
+            "SELECT DISTINCT m.post_id FROM {$wpdb->postmeta} m
+             INNER JOIN {$wpdb->postmeta} ref ON ref.post_id = m.post_id
+             AND ref.meta_key = CONCAT( '_', m.meta_key )
+             WHERE m.meta_value = %s AND ref.meta_value LIKE %s",
+            $attachment_id,
+            $wpdb->esc_like( 'field_' ) . '%'
         ) );
 
         return [

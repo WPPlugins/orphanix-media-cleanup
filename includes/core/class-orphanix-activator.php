@@ -1,5 +1,14 @@
 <?php
 class ORPHANIX_Activator {
+	const DB_VERSION = 2;
+
+	// WordPress does not run activation hooks during a plugin update.
+	public static function maybe_upgrade() {
+		if ( (int) get_option( 'orphanix_db_version', 0 ) < self::DB_VERSION ) {
+			self::activate();
+		}
+	}
+
 	public static function activate() {
 		global $wpdb;
 
@@ -9,12 +18,14 @@ class ORPHANIX_Activator {
 		$scans_table     = $wpdb->prefix . 'orphanix_scans';
 		$items_table     = $wpdb->prefix . 'orphanix_scan_items';
 		$live_table      = $wpdb->prefix . 'orphanix_live_scan_details';
+		$trash_table     = $wpdb->prefix . 'orphanix_trash';
 
 		$sql1 = "CREATE TABLE {$scans_table} (
 			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			scan_type VARCHAR(20) NOT NULL,
 			scan_mode VARCHAR(20) NOT NULL,
 			status VARCHAR(20) NOT NULL,
+			previous_status VARCHAR(20) NULL,
 			total_files INT DEFAULT 0,
 			processed_files INT DEFAULT 0,
 			used_files INT DEFAULT 0,
@@ -39,11 +50,13 @@ class ORPHANIX_Activator {
 			directory_type VARCHAR(30) NOT NULL,
 			usage_context TEXT NULL,
 			status VARCHAR(20) NOT NULL,
+			previous_status VARCHAR(20) NULL,
 			live_used TINYINT DEFAULT 0,
 			live_url_count INT DEFAULT 0,
 			created_at DATETIME NOT NULL,
 			PRIMARY KEY (id),
 			KEY scan_id (scan_id),
+			KEY attachment_id (attachment_id),
 			KEY status (status)
 		) $charset_collate;";
 
@@ -57,16 +70,30 @@ class ORPHANIX_Activator {
 			KEY scan_item_id (scan_item_id)
 		) $charset_collate;";
 
+		$sql4 = "CREATE TABLE {$trash_table} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			scan_item_id BIGINT UNSIGNED NOT NULL,
+			original_path TEXT NOT NULL,
+			trash_path TEXT NOT NULL,
+			deleted_at DATETIME NOT NULL,
+			expires_at DATETIME NOT NULL,
+			PRIMARY KEY (id),
+			KEY scan_item_id (scan_item_id),
+			KEY expires_at (expires_at)
+		) $charset_collate;";
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
 		dbDelta( $sql1 );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
 		dbDelta( $sql2 );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
 		dbDelta( $sql3 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange
+		dbDelta( $sql4 );
 
 		self::ensure_scan_item_columns( $items_table );
 
-		update_option( 'orphanix_db_version', 1 );
+		update_option( 'orphanix_db_version', self::DB_VERSION );
 		update_option( 'orphanix_db_migrated', 1 );
 	}
 

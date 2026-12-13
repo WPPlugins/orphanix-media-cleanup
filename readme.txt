@@ -1,9 +1,9 @@
-﻿=== Orphanix Media Cleanup ===
+=== Orphanix Media Cleanup ===
 Contributors: limpu
 Tags: media library, broken images, optimize images, images, media
 Requires at least: 5.0
-Tested up to: 6.9
-Stable tag: 1.0.0
+Tested up to: 7.2
+Stable tag: 1.0.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -12,11 +12,13 @@ Smart WordPress media library cleanup. Detect unused, orphaned & broken media sa
 
 == Description ==
 
+Developed by [Atique Ullah](https://optivsoft.com).
+
 == The Intelligent Way to Clean & Optimize Your WordPress Media Library ==
 
 Orphanix Media Cleanup is a powerful WordPress media management plugin designed to detect unused files, identify broken media references, and safely reclaim valuable server space.
 
-Unlike basic cleanup tools, Orphanix performs both database-level analysis and live frontend verification — ensuring accurate detection without risking important content used by themes, page builders, or plugins.
+Orphanix checks stored references in WordPress and can scan the HTML returned by your public pages. Review the results before deleting anything, especially when pages use custom code, dynamic tags, or external media.
 
 Whether you manage a blog, WooCommerce store, agency website, or a large media-heavy platform, Orphanix helps you maintain a clean, optimized, and reliable media library.
 
@@ -27,7 +29,7 @@ Whether you manage a blog, WooCommerce store, agency website, or a large media-h
 ✔ Free up server storage by removing unused media  
 ✔ Prevent broken images and layout issues  
 ✔ Improve website performance and reliability  
-✔ Protect dynamically loaded media from accidental deletion  
+✔ Review references found in public page HTML before deletion  
 ✔ Clean large media libraries safely and efficiently  
 
 ---
@@ -36,53 +38,50 @@ Whether you manage a blog, WooCommerce store, agency website, or a large media-h
 
 🔍 Media Library Scan
 • Detect unused and orphaned media files  
-• Identify unattached media items  
-• Scan uploads directory for unmatched assets  
-• Filter by file type (images, videos, PDFs, documents)
+• Check Media Library attachments against their files in uploads  
+• Review results by usage, location, or missing alt text
 
 🛠 Broken Media Detection
 • Find missing image references in content  
-• Detect corrupted or unreachable media files  
+• Check for missing originals and generated sizes  
 • Identify broken URLs affecting layout or SEO  
 
 🌐 Live Site Scan (Advanced)
 • Scan actual frontend output  
-• Detect dynamically loaded images  
+• Find media URLs in the HTML returned by public pages  
 • Verify usage across templates and builders  
-• Prevent accidental deletion of active media  
+• Block deletion from the report while its live scan is incomplete  
 
 ⚡ Deep Compatibility Detection
 • Analyze post content and metadata  
+• Check Gutenberg media blocks, nested galleries, block backgrounds and sidebar block widgets  
+• Detect Elementor widget media, page backgrounds and Elementor 4 atomic image and video references  
 • Scan custom fields (ACF supported)  
 • Detect WooCommerce product image usage  
 • Identify references in widgets and menus  
 
 🛡 Safe Trash & Restore System
-• Move files to a secure plugin trash folder  
-• Restore deleted files anytime  
+• Move scan results to Trash without changing the original files  
+• Restore results before permanent deletion  
 • Permanent deletion only after confirmation  
 
 📊 Analytics & Reporting
 • View scan summaries  
-• Track storage savings  
+• Review file sizes in scan results  
 • Review categorized results  
 • Monitor cleanup history  
 
 🚀 Performance Optimized
-• Batch-based scanning engine  
-• Designed for large websites  
-• Memory-efficient processing  
-• No server overload during scans  
+• Batches for live and broken scans  
+• Progress tracking for media checks  
 
 ---
 
 == Easy 3-Step Cleanup Process ==
 
-1. Run a Media Scan, Broken Media Scan, or Live Site Scan.  
-2. Review detailed scan results and verify usage.  
-3. Safely delete or restore files using the built-in trash system.
-
-Simple. Safe. Accurate.
+1. Run Media Scan to check usage, or Broken Media Scan to find missing files and sizes.  
+2. Open a completed Media Scan report and choose **Run Live Site Scan** to check public pages. Review the listed sources and verify anything marked **Not Used**.  
+3. Move selected results to Trash. Restore any results you want to keep. Back up your files and database before confirming permanent deletion.
 
 ---
 
@@ -94,7 +93,7 @@ Simple. Safe. Accurate.
 • Designed for small blogs to large enterprise sites  
 • Clean interface with real-time scan tracking  
 
-Orphanix goes beyond simple "unused file detection" by validating real usage across your entire website.
+Live Site Scan checks up to 500 public URLs. It reads server-rendered HTML and does not run JavaScript or inspect private pages.
 
 ---
 
@@ -112,7 +111,7 @@ Orphanix goes beyond simple "unused file detection" by validating real usage acr
 
 Orphanix Media Cleanup runs entirely on your server.
 
-No data is sent to external services.  
+Optional HTTP validation requests the media URLs configured on your site. Live Site Scan requests public pages on your site.  
 No tracking. No telemetry.  
 Full control and privacy.
 
@@ -130,7 +129,7 @@ Full control and privacy.
 == Frequently Asked Questions ==
 
 = Is Orphanix Media Cleanup safe to use? =
-Yes. Files are first moved to a secure trash folder before permanent deletion.
+Moving a result to Trash leaves the media file in place. Review the report and back up your uploads and database before confirming permanent deletion. Some themes and external references may not be detected.
 
 = What is an orphaned media file? =
 An orphaned media file exists in your uploads folder but is not used anywhere on your site.
@@ -141,20 +140,26 @@ Unused media is stored but not referenced. Broken media is referenced but the ac
 = Does it delete image thumbnails as well? =
 Yes. All associated image sizes are removed when a media item is permanently deleted.
 
-= Will it work with Elementor or page builders? =
-Yes. It supports Gutenberg, Elementor, ACF, WooCommerce, widgets, menus, and theme file detection.
+= How does Orphanix check Gutenberg blocks and sidebar widgets? =
+Enable **Gutenberg Blocks** and **Widgets** in Orphanix Settings. Media Scan checks nested blocks, gallery IDs, media and cover blocks, background images, and block widgets. A page or category ID in a navigation link is not a media reference. Links to attachments can still count as usage.
+
+= Does it detect Elementor page backgrounds and Atomic Widgets? =
+With Elementor active and its integration enabled, Media Scan checks widget data, page settings and saved global styles. It recognizes image and video attachment IDs in Elementor 4 atomic properties. Page backgrounds can be detected even when the optional custom field check is off.
+
+= Can I rely on Not Used to delete a file? =
+Not Used means the enabled checks found no reference. Review custom widgets, dynamic tags, JavaScript-only content and external uses separately. Make a backup first. If a live scan is incomplete, rerun it before deleting from that report.
 
 = Can I restore deleted files? =
-Yes. Files moved to trash can be restored before final deletion.
+You can restore a trashed result. Permanently deleted files require a backup.
 
 = Does it slow down my website? =
-No. The plugin uses a batch-based scanning system optimized for performance.
+Scans can add database and HTTP load. Run large scans outside peak hours.
 
 = Is my data sent to external servers? =
-No. All processing runs locally on your server.
+Analysis runs locally. If you enable HTTP validation, your configured media host may receive requests for media URLs.
 
 = Can it handle large media libraries? =
-Yes. The scanning engine is optimized for high-volume sites.
+Live and broken scans work in batches. Regular and Deep Media Scan depend on the PHP memory and execution limits of your server.
 
 = Does it support custom post types? =
 Yes. Media references inside custom post types are detected.
@@ -192,6 +197,20 @@ If delete-on-uninstall is enabled, plugin data will be removed. Media files are 
 
 == Changelog ==
 
+= 1.0.2 =
+* Detect Gutenberg media in sidebar block widgets, nested blocks and block backgrounds.
+* Check the block type before treating navigation or other block IDs as attachment IDs.
+* Detect Elementor page backgrounds, saved global styles and Elementor 4 atomic image and video IDs.
+* Match whole filenames and registered image sizes so similarly named files do not count as the same attachment.
+* Correct the source tables shown for widget and Elementor references in Media Scan reports.
+
+= 1.0.1 =
+* Tested with WordPress 7.2.
+* Corrected media usage detection, broken file checks, report filters and analytics.
+* Fixed scan cancellation, repeated live results and links in the scan wizard.
+* Kept filtering separate from bulk actions and added confirmation and usage checks before permanent deletion.
+* Improved keyboard access and small-screen layouts.
+
 = 1.0.0 =
 * Initial stable release
 * Media Scan, Broken Media Scan, Live Site Scan
@@ -200,6 +219,12 @@ If delete-on-uninstall is enabled, plugin data will be removed. Media files are 
 * Bulk actions and filtering system
 
 == Upgrade Notice ==
+
+= 1.0.2 =
+Run a fresh Media Scan before cleanup. Older reports may miss block widgets, Elementor backgrounds or atomic media, or incorrectly match similar filenames.
+
+= 1.0.1 =
+Run a new scan before cleanup. Earlier reports can contain incorrect usage information. The update preserves existing reports.
 
 = 1.0.0 =
 Initial release with full scanning and safe cleanup system.

@@ -11,34 +11,30 @@ class ORPHANIX_Meta_Detector implements ORPHANIX_Usage_Detector {
     public function detect( $attachment_id, $file_url ) {
         global $wpdb;
 
-        $used_by = [];
-        $filename = basename( $file_url );
-        
-        // Search for both ID and filename in meta values
-        $patterns = [
-            '%' . $wpdb->esc_like( $filename ) . '%',
-        ];
+        $files = ORPHANIX_Content_Detector::filename_pattern( $file_url, $attachment_id );
+        $id = absint( $attachment_id );
 
-        if ( $attachment_id ) {
-            $patterns[] = '%i:' . intval( $attachment_id ) . ';%'; // Serialized integer
-            $patterns[] = '%"' . intval( $attachment_id ) . '"%';  // JSON/quoted
-        }
-
-        foreach ( $patterns as $pattern ) {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-            $results = $wpdb->get_col( $wpdb->prepare(
-                "SELECT DISTINCT post_id FROM {$wpdb->postmeta} 
-                 WHERE meta_value LIKE %s
-                 LIMIT 100",
-                $pattern
-            ));
-
-            if ( ! empty( $results ) ) {
-                $used_by = array_merge( $used_by, $results );
-            }
-        }
-
-        $used_by = array_unique( array_filter( $used_by ) );
+        // File records and dimensions are not external usage. Match plain,
+        // serialized and quoted IDs as well as references by filename.
+        // Elementor object IDs need the typed checks in the Elementor detector.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $used_by = $wpdb->get_col( $wpdb->prepare(
+            "SELECT DISTINCT post_id FROM {$wpdb->postmeta}
+             WHERE post_id <> %d
+             AND meta_key NOT IN ('_wp_attached_file', '_wp_attachment_metadata', '_wp_attachment_backup_sizes',
+                                  '_edit_last', '_edit_lock', '_thumbnail_id', '_menu_item_object_id')
+             AND ( ( %s <> '' AND meta_value REGEXP %s )
+                 OR ( %d > 0 AND meta_key NOT IN ('_elementor_data','_elementor_page_settings','_elementor_global_classes','_elementor_global_class_data')
+                      AND ( meta_value = %s OR meta_value LIKE %s OR meta_value LIKE %s ) ) )
+             LIMIT 100",
+            $id,
+            $files,
+            $files,
+            $id,
+            $id,
+            '%i:' . $id . ';%',
+            '%"' . $id . '"%'
+        ) );
 
         return [
             'used' => ! empty( $used_by ),

@@ -23,14 +23,11 @@ class ORPHANIX_Result_Resolver {
         $sources = [];
 
         foreach ( $detector_results as $result ) {
-            if ( empty( $result ) || ! is_array( $result ) ) {
+            if ( ! is_array( $result ) || empty( $result['used'] ) ) {
                 continue;
             }
 
-            // If any detector finds usage, mark as used
-            if ( ! empty( $result['used'] ) ) {
-                $used = true;
-            }
+            $used = true;
 
             // Aggregate post IDs
             if ( ! empty( $result['used_by'] ) && is_array( $result['used_by'] ) ) {

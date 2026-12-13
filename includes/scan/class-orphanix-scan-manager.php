@@ -30,6 +30,15 @@ class ORPHANIX_Scan_Manager {
         return $scan_id;
     }
 
+    public static function is_running($scan_id) {
+        global $wpdb;
+        // Read the current status directly so a concurrent cancel takes effect.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        return 'running' === $wpdb->get_var($wpdb->prepare(
+            "SELECT status FROM {$wpdb->prefix}orphanix_scans WHERE id = %d", $scan_id
+        ));
+    }
+
     public function complete_scan($scan_id, $stats) {
         global $wpdb;
         
@@ -46,13 +55,26 @@ class ORPHANIX_Scan_Manager {
         ];
         
         // Only set total_files if not already set
+        if (!$scan) {
+            return false;
+        }
         if (!$scan->total_files) {
             $update_data['total_files'] = $stats['processed'];
         }
         
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $wpdb->update("{$wpdb->prefix}orphanix_scans", $update_data, ['id' => $scan_id]);
+        $completed = $wpdb->update("{$wpdb->prefix}orphanix_scans", $update_data, ['id' => $scan_id, 'status' => 'running']);
+        if (!$completed) {
+            return false;
+        }
 
+        wp_cache_delete( 'orphanix_last_any_scan', 'orphanix' );
+        foreach ( [ 'media', 'broken' ] as $type ) {
+            wp_cache_delete( 'orphanix_last_' . $type . '_scan', 'orphanix' );
+            wp_cache_delete( $type . '_scan_completed', 'orphanix' );
+            wp_cache_delete( 'latest_scan_' . $type . '_regular', 'orphanix' );
+            wp_cache_delete( 'latest_scan_' . $type . '_deep', 'orphanix' );
+        }
         if ( class_exists( 'ORPHANIX_Logger' ) ) {
             ORPHANIX_Logger::log(
                 'Scan completed',
@@ -64,6 +86,7 @@ class ORPHANIX_Scan_Manager {
                 ]
             );
         }
+        return true;
     }
 
     public function add_item($scan_id, $item) {
@@ -83,4 +106,3 @@ class ORPHANIX_Scan_Manager {
         ]);
     }
 }
-

@@ -41,11 +41,13 @@
     padding: 4px 8px;
     border-radius: 3px;
 }
+.orphanix-status-pill--valid,
 .orphanix-status-pill--completed,
 .orphanix-status-pill--used {
     background: #d4edda;
     color: #155724;
 }
+.orphanix-status-pill--broken_partial,
 .orphanix-status-pill--running,
 .orphanix-status-pill--orphan,
 .orphanix-status-pill--not_used {
@@ -71,7 +73,7 @@
 }
 .orphanix-perf-badge--medium {
     background: #fffbf0;
-    color: #c17e17;
+    color: #86520a;
 }
 .orphanix-perf-badge--slow {
     background: #fef2f2;
@@ -144,7 +146,7 @@
 [data-orphanix-style="orphanix-s-0063"] { display: block; font-size: 14px; color: #6b7280; font-weight: 600; margin-bottom: 4px; }
 [data-orphanix-style="orphanix-s-0064"] { color: #9ca3af; font-size: 12px; line-height: 1.5; }
 [data-orphanix-style="orphanix-s-0065"] { padding: 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; border-left: 3px solid #f39c12; display: flex; align-items: flex-start; gap: 12px; }
-[data-orphanix-style="orphanix-s-0066"] { color: #28a745; }
+[data-orphanix-style="orphanix-s-0066"] { color: #166534; }
 [data-orphanix-style="orphanix-s-0067"] { color: #dc3545; }
 [data-orphanix-style="orphanix-s-0068"] { padding: 8px 0; font-size: 14px; }
 [data-orphanix-style="orphanix-s-0069"] { padding: 8px 0; font-size: 14px; padding-left: 30px; }
@@ -190,9 +192,9 @@
 [data-orphanix-style="orphanix-s-0109"] { padding: 24px; border: none; border-radius: 8px; cursor: pointer; transition: all 0.3s ease; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-left: 4px solid #0073aa; position: relative; overflow: hidden; }
 [data-orphanix-style="orphanix-s-0110"] { color: #0073aa; margin-right: 8px; }
 [data-orphanix-style="orphanix-s-0111"] { background: #f0f7ff; padding: 12px; border-radius: 6px; margin-top: 12px; border-left: 3px solid #0073aa; }
-[data-orphanix-style="orphanix-s-0112"] { margin: 0; font-size: 12px; color: #0066cc; }
+[data-orphanix-style="orphanix-s-0112"] { margin: 0; font-size: 12px; color: #095aa5; }
 [data-orphanix-style="orphanix-s-0113"] { padding: 24px; border: none; border-radius: 8px; cursor: pointer; transition: all 0.3s ease; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-left: 4px solid #f39c12; position: relative; overflow: hidden; }
-[data-orphanix-style="orphanix-s-0114"] { color: #f39c12; margin-right: 8px; }
+[data-orphanix-style="orphanix-s-0114"] { color: #885407; margin-right: 8px; }
 [data-orphanix-style="orphanix-s-0115"] { background: #fffbf0; padding: 12px; border-radius: 6px; margin-top: 12px; border-left: 3px solid #f39c12; }
 [data-orphanix-style="orphanix-s-0116"] { margin: 0; font-size: 12px; color: #c17e17; }
 [data-orphanix-style="orphanix-s-0117"] { width: 0%; height: 100%; background: #0073aa; transition: width 0.3s; }
@@ -248,3 +250,35 @@
 [data-orphanix-style="orphanix-s-0160"] { color:red; }
 [data-orphanix-style="orphanix-s-0161"] { color:orange; }
 /* OMC Auto-Generated Style Map END */
+
+#orphanix-wizard .orphanix-scan-option:focus-visible {
+    outline: 3px solid #135e96;
+    outline-offset: 3px;
+}
+#orphanix-wizard .orphanix-scan-option[aria-pressed="true"] h3::after {
+    content: " ✓";
+    color: #166534;
+}
+.orphanix-table-scroll { overflow-x: auto; }
+.orphanix-table-scroll table { min-width: 680px; }
+.orphanix-table-scroll .widefat td { overflow-wrap: anywhere; }
+[data-orphanix-style="orphanix-s-0122"] { max-width: calc(100% - 56px); overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+    #orphanix-wizard .orphanix-step { padding: 14px; overflow-wrap: anywhere; }
+    [data-orphanix-style="orphanix-s-0028"],
+    [data-orphanix-style="orphanix-s-0049"],
+    [data-orphanix-style="orphanix-s-0076"],
+    [data-orphanix-style="orphanix-s-0138"] { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    [data-orphanix-style="orphanix-s-0079"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    [data-orphanix-style="orphanix-s-0019"],
+    [data-orphanix-style="orphanix-s-0044"],
+    [data-orphanix-style="orphanix-s-0135"] { flex-wrap: wrap; margin-left: 0; }
+    #orphanix-wizard .button { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .orphanix-dashboard-grid .card, .orphanix-dashboard-grid .card .button,
+    #orphanix-wizard [data-orphanix-style], [data-orphanix-style="orphanix-s-0129"] {
+        transition: none;
+        transform: none;
+    }
+}

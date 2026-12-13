@@ -109,7 +109,7 @@ class ORPHANIX_Dashboard {
             <div class="orphanix-dashboard-grid">
                 <div class="card">
                     <h2><?php esc_html_e('Media Scan','orphanix-media-cleanup'); ?></h2>
-                    <p><?php esc_html_e('Finds unused and orphaned media in your library and uploads folder.','orphanix-media-cleanup'); ?></p>
+                    <p><?php esc_html_e('Checks Media Library files for missing originals and usage on your site.','orphanix-media-cleanup'); ?></p>
                     <p><strong><?php esc_html_e('Features:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Regular & Deep scans, checks featured images, content, custom fields, and builders; safe preview & bulk delete.','orphanix-media-cleanup'); ?></p>
                     <p><strong><?php esc_html_e('Benefits:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Clean media library, save storage, improve performance, prevent accidental deletion.','orphanix-media-cleanup'); ?></p>
                     <div class="orphanix-status">
@@ -124,7 +124,7 @@ class ORPHANIX_Dashboard {
 
                 <div class="card">
                     <h2><?php esc_html_e('Broken Media Scan','orphanix-media-cleanup'); ?></h2>
-                    <p><?php esc_html_e('Detects missing, corrupted, or unreachable media files.','orphanix-media-cleanup'); ?></p>
+                    <p><?php esc_html_e('Checks for missing or unreadable files, missing sizes, and broken media URLs.','orphanix-media-cleanup'); ?></p>
                     <p><strong><?php esc_html_e('Features:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Finds broken files, missing sizes, references in builders, fields, widgets, menus; safe cleanup with trash/restore.','orphanix-media-cleanup'); ?></p>
                     <p><strong><?php esc_html_e('Benefits:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Avoid broken images, improve SEO & UX, safely remove invalid media.','orphanix-media-cleanup'); ?></p>
                     <div class="orphanix-status">
@@ -155,9 +155,9 @@ class ORPHANIX_Dashboard {
 
                 <div class="card">
                     <h2><?php esc_html_e('Analytics','orphanix-media-cleanup'); ?></h2>
-                    <p><?php esc_html_e('Tracks scan history, actions, and system events.','orphanix-media-cleanup'); ?></p>
-                    <p><strong><?php esc_html_e('Features:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Scan stats, delete/restore tracking, error reporting, exportable reports.','orphanix-media-cleanup'); ?></p>
-                    <p><strong><?php esc_html_e('Benefits:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Audit cleanup activity, troubleshoot issues, monitor scan performance over time.','orphanix-media-cleanup'); ?></p>
+                    <p><?php esc_html_e('Summarizes your latest completed scans.','orphanix-media-cleanup'); ?></p>
+                    <p><strong><?php esc_html_e('Features:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Media usage, missing alt text, and broken file counts.','orphanix-media-cleanup'); ?></p>
+                    <p><strong><?php esc_html_e('Benefits:','orphanix-media-cleanup'); ?></strong> <?php esc_html_e('Review the latest results before cleaning up your Media Library.','orphanix-media-cleanup'); ?></p>
                     <div class="orphanix-status">
                         <strong><?php esc_html_e('Scan Status','orphanix-media-cleanup'); ?></strong>
                         <div><?php esc_html_e('Last Scan:','orphanix-media-cleanup'); ?> <span class="orphanix-status-value"><?php echo esc_html($analytics_last_scan_date); ?></span></div>

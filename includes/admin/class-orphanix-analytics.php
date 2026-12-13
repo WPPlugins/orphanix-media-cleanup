@@ -86,7 +86,7 @@ class ORPHANIX_Analytics {
             'latest_scan_' . $scan_type . '_' . $scan_mode,
             "SELECT * FROM {$wpdb->prefix}orphanix_scans 
                 WHERE scan_type = %s AND scan_mode = %s AND status IN ('completed', 'complete')
-                ORDER BY completed_at DESC LIMIT 1",
+                ORDER BY completed_at DESC, id DESC LIMIT 1",
             [$scan_type, $scan_mode]
         );
 
@@ -113,25 +113,25 @@ class ORPHANIX_Analytics {
 
         $not_in_media_library = intval( $this->get_cached_var(
             'scan_count_not_media_' . $scan_id,
-            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND directory_type = 'not-media'",
+            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND directory_type <> 'media'",
             [$scan_id]
         ) );
 
         $used = intval( $this->get_cached_var(
             'scan_count_used_' . $scan_id,
-            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'used'",
+            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND (status IN ('used','valid') OR live_used = 1) AND status != 'trashed'",
             [$scan_id]
         ) );
 
         $not_used = intval( $this->get_cached_var(
             'scan_count_not_used_' . $scan_id,
-            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'not-used'",
+            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'not_used' AND live_used = 0",
             [$scan_id]
         ) );
 
         $orphan = intval( $this->get_cached_var(
             'scan_count_orphan_' . $scan_id,
-            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'orphan'",
+            "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'orphan' AND live_used = 0",
             [$scan_id]
         ) );
 
@@ -152,7 +152,7 @@ class ORPHANIX_Analytics {
         if ( 'broken' === $scan_type ) {
             $broken_count = intval( $this->get_cached_var(
                 'scan_count_broken_' . $scan_id,
-                "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status = 'broken'",
+                "SELECT COUNT(*) FROM {$wpdb->prefix}orphanix_scan_items WHERE scan_id = %d AND status IN ('broken', 'broken_partial')",
                 [$scan_id]
             ) );
         }
@@ -160,7 +160,7 @@ class ORPHANIX_Analytics {
         // Display analytics
         ?>
         <div class="orphanix-analytics-report" data-orphanix-style="orphanix-s-0005">
-            <p data-orphanix-style="orphanix-s-0006"><strong><?php esc_html_e('Last Scan Date:', 'orphanix-media-cleanup'); ?></strong> <?php echo esc_html( wp_date( 'Y-m-d H:i:s', strtotime( $latest_scan->completed_at ) ) ); ?></p>
+            <p data-orphanix-style="orphanix-s-0006"><strong><?php esc_html_e('Last Scan Date:', 'orphanix-media-cleanup'); ?></strong> <?php echo esc_html( $latest_scan->completed_at ); ?></p>
             
             <div data-orphanix-style="orphanix-s-0007">
                 <div data-orphanix-style="orphanix-s-0008">
@@ -170,7 +170,7 @@ class ORPHANIX_Analytics {
 
                 <?php if ( 'broken' === $scan_type ) : ?>
                 <div data-orphanix-style="orphanix-s-0011">
-                    <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Total Broken Links Found', 'orphanix-media-cleanup'); ?></p>
+                    <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Total Broken Files Found', 'orphanix-media-cleanup'); ?></p>
                     <p data-orphanix-style="orphanix-s-0012"><?php echo esc_html( $broken_count ); ?></p>
                 </div>
                 <?php endif; ?>
@@ -186,10 +186,11 @@ class ORPHANIX_Analytics {
                 </div>
 
                 <div data-orphanix-style="orphanix-s-0008">
-                    <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Files Used', 'orphanix-media-cleanup'); ?></p>
+                    <p data-orphanix-style="orphanix-s-0009"><?php echo 'broken' === $scan_type ? esc_html__( 'Valid Files', 'orphanix-media-cleanup' ) : esc_html__( 'Files Used', 'orphanix-media-cleanup' ); ?></p>
                     <p data-orphanix-style="orphanix-s-0010"><?php echo esc_html( $used ); ?></p>
                 </div>
 
+                <?php if ( 'media' === $scan_type ) : ?>
                 <div data-orphanix-style="orphanix-s-0015">
                     <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Files Not Used', 'orphanix-media-cleanup'); ?></p>
                     <p data-orphanix-style="orphanix-s-0016"><?php echo esc_html( $not_used ); ?></p>
@@ -199,6 +200,7 @@ class ORPHANIX_Analytics {
                     <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Orphan Files', 'orphanix-media-cleanup'); ?></p>
                     <p data-orphanix-style="orphanix-s-0012"><?php echo esc_html( $orphan ); ?></p>
                 </div>
+                <?php endif; ?>
 
                 <div data-orphanix-style="orphanix-s-0011">
                     <p data-orphanix-style="orphanix-s-0009"><?php esc_html_e('Missing Alt Tag', 'orphanix-media-cleanup'); ?></p>

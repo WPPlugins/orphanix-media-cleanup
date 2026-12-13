@@ -22,12 +22,12 @@ class ORPHANIX_Path_Validator {
         $real = realpath( $file_path );
 
         // Check if realpath() succeeded
-        if ( ! $real ) {
+        if ( ! $base || ! $real ) {
             return new WP_Error( 'invalid_path', __( 'Invalid file location.', 'orphanix-media-cleanup' ) );
         }
 
         // Check if path is inside uploads directory
-        if ( strpos( $real, $base ) !== 0 ) {
+        if ( 0 !== strpos( trailingslashit( wp_normalize_path( $real ) ), trailingslashit( wp_normalize_path( $base ) ) ) ) {
             return new WP_Error( 'invalid_path', __( 'File is outside uploads directory.', 'orphanix-media-cleanup' ) );
         }
 
@@ -67,7 +67,7 @@ class ORPHANIX_Path_Validator {
         }
 
         // Check if path exists
-        if ( ! file_exists( $file_path ) ) {
+        if ( ! is_file( $file_path ) ) {
             return new WP_Error( 'file_not_found', __( 'File does not exist.', 'orphanix-media-cleanup' ) );
         }
 

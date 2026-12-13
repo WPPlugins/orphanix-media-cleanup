@@ -43,116 +43,101 @@ class ORPHANIX_Scan_Items_Repository extends ORPHANIX_DB {
         return $this->wpdb->delete($this->table('scan_items'), ['id' => $id]);
     }
 
-    /**
-     * Delete scan item AND its attachment from Media Library and filesystem
-     * 
-     * RULE 9.1: Delete action removes from Media Library AND filesystem
-     * 
-     * Deletes:
-     * 1. Scan result from database
-     * 2. Attachment from WordPress (wp_delete_attachment)
-     * 3. File from filesystem
-     * 
-     * @param int $item_id Scan item ID
-     * @return true|WP_Error True on success, WP_Error on failure
-     */
-    public function delete_item_with_attachment($item_id) {
-        // Get scan item details
-        $item = $this->get_item($item_id);
-        if ( ! $item ) {
-            return new WP_Error('item_not_found', __('Scan item not found.', 'orphanix-media-cleanup'));
+    /** The UI trash contains scan results. Files stay in place until permanent deletion. */
+    public function apply_action( $action, $item_id, $scan_id ) {
+        $item = $this->get_item( $item_id );
+        if ( ! $item || ! $scan_id || (int) $item['scan_id'] !== (int) $scan_id ) {
+            return new WP_Error( 'invalid_item', __( 'This result does not belong to the selected scan.', 'orphanix-media-cleanup' ) );
+        }
+        if ( 'delete' === $action ) {
+            return $this->delete_item_with_attachment( $item_id );
+        }
+        return $this->change_trash_status( 'scan_items', $item, $action );
+    }
+
+    /** Detect recorded usage and recheck current references before deleting an attachment. */
+    private function has_usage( $item ) {
+        $context = json_decode( (string) $item['usage_context'], true );
+        if ( ! empty( $item['live_used'] ) || ! empty( $context['sources'] ) || ! empty( $context['post_ids'] )
+            || ! empty( $context['usage']['sources'] ) || ! empty( $context['usage']['post_ids'] ) ) {
+            return true;
+        }
+        $id = (int) $item['attachment_id'];
+        if ( ! $id ) {
+            return ! empty( $item['file_url'] ) && attachment_url_to_postid( $item['file_url'] );
         }
 
-        $attachment_id = intval($item['attachment_id'] ?? 0);
-        $file_path = isset($item['file_path']) ? trim($item['file_path']) : '';
+        // A more recent scan may have identified dynamic use absent from this report.
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+        $new_use = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->prefix}orphanix_scan_items WHERE attachment_id = %d AND scan_id > %d AND (live_used = 1 OR status = 'used' OR previous_status = 'used') LIMIT 1", $id, $item['scan_id'] ) );
+        if ( $new_use || $this->wpdb->last_error ) {
+            return true;
+        }
 
-            // Delete attachment from WordPress Media Library FIRST (if attachment ID exists)
-            // This will delete the original file + ALL image sizes automatically
-        if ( $attachment_id > 0 ) {
-                // wp_delete_attachment with force_delete=true deletes:
-                // - Attachment post from database
-                // - Original file from filesystem
-                // - ALL generated image sizes (thumbnail, medium, large, etc.)
-                // - Attachment metadata
-            $result = wp_delete_attachment($attachment_id, true);
-                if ( $result === false ) {
-                    return new WP_Error('attachment_delete_failed',
-                        __('Failed to delete attachment from Media Library.', 'orphanix-media-cleanup'));
+        $url      = wp_get_attachment_url( $id );
+        $registry = new ORPHANIX_Detector_Registry( 'regular', array( 'featured' => true, 'content' => true, 'meta' => true ) );
+        foreach ( $registry->get_detectors() as $detector ) {
+            $result = $detector->detect( $id, (string) $url );
+            if ( ! empty( $result['used'] ) || $wpdb->last_error ) {
+                return true;
             }
-            } else {
-                // No attachment - manually delete orphan file and its variants
-                if ( ! empty($file_path) ) {
-                    // Validate path before deletion
-                    if ( class_exists('ORPHANIX_Path_Validator') ) {
-                        $validation = ORPHANIX_Path_Validator::validate_for_deletion($file_path);
-                        if ( is_wp_error($validation) ) {
-                            return $validation;
-                        }
-                    }
-                
-                    // Delete original file
-                    if ( file_exists( $file_path ) ) {
-                        wp_delete_file( $file_path );
-                    }
-                
-                    // Try to delete common image size variants for orphan files
-                    $this->delete_orphan_image_sizes($file_path);
-                }
         }
-
-        // Delete scan result from database (always delete if we got this far)
-        $db_result = $this->wpdb->delete($this->table('scan_items'), ['id' => $item_id]);
-        if ( ! $db_result ) {
-            return new WP_Error('scan_result_delete_failed',
-                __('Failed to remove scan result from database.', 'orphanix-media-cleanup'));
-        }
-
-        // Success - at least the scan result was deleted
-        return true;
+        return false;
     }
 
     /**
-     * Delete common image size variants for orphan files
-     * 
-     * For orphan files (not in Media Library), manually delete common size variants
-     * 
-     * @param string $original_file Path to original file
+     * Delete an explicitly trashed result and its media. A stale or ambiguous
+     * result must be reviewed in a new scan, never guessed from its filename.
+     *
+     * @return true|WP_Error
      */
-    private function delete_orphan_image_sizes($original_file) {
-        if ( ! file_exists($original_file) ) {
-            return;
+    public function delete_item_with_attachment( $item_id ) {
+        $item = $this->get_item( $item_id );
+        if ( ! $item || 'trashed' !== $item['status'] || ! in_array( $item['previous_status'], array( 'not_used', 'orphan', 'broken', 'orphan_broken' ), true ) ) {
+            return new WP_Error( 'protected_item', __( 'Only unused or missing media in the trash can be deleted. Run a new scan if needed.', 'orphanix-media-cleanup' ) );
         }
 
-        $path_info = pathinfo($original_file);
-        $dir = $path_info['dirname'];
-        $filename = $path_info['filename'];
-        $extension = isset($path_info['extension']) ? $path_info['extension'] : '';
+        if ( get_option( 'orphanix_live_incomplete_' . $item['scan_id'] ) ) {
+            return new WP_Error( 'incomplete_live_scan', __( 'Finish or rerun the Live Site Scan before deleting media from this report.', 'orphanix-media-cleanup' ) );
+        }
+        $scan = ( new ORPHANIX_Scan_Repository() )->find( $item['scan_id'] );
+        $id   = (int) $item['attachment_id'];
+        $file = $item['file_path'];
+        if ( ! $scan || ! in_array( $scan['status'], array( 'complete', 'completed' ), true )
+            || ! $file || ( $id && ( ! current_user_can( 'delete_post', $id ) || wp_normalize_path( get_attached_file( $id ) ) !== wp_normalize_path( $file ) ) ) ) {
+            return new WP_Error( 'stale_item', __( 'Unable to verify the original media. Please run a new scan.', 'orphanix-media-cleanup' ) );
+        }
 
-        // Common WordPress image sizes
-        $sizes = [
-            '-150x150',    // thumbnail
-            '-300x300',    // medium
-            '-1024x1024',  // large
-            '-scaled',     // scaled version
-        ];
-
-        // Try to delete each size variant
-        foreach ($sizes as $size) {
-            $size_file = $dir . '/' . $filename . $size . '.' . $extension;
-            if ( file_exists( $size_file ) ) {
-                wp_delete_file( $size_file );
+        $missing = ! file_exists( $file );
+        if ( 'not_used' === $item['previous_status'] || 'orphan_broken' === $item['previous_status'] ) {
+            $check = ORPHANIX_Path_Validator::validate_for_deletion( $file );
+            if ( is_wp_error( $check ) ) {
+                return $check;
             }
+        } elseif ( ! $missing || is_link( $file ) || ! $id || is_wp_error( ORPHANIX_Path_Validator::validate_upload_path( dirname( $file ) ) ) ) {
+            return new WP_Error( 'file_present', __( 'The file is not confirmed missing. Please review it before cleanup.', 'orphanix-media-cleanup' ) );
         }
 
-        // Also try to find any other variants with pattern filename-[digits]x[digits].ext
-        $pattern = $dir . '/' . $filename . '-*.' . $extension;
-        $variants = glob($pattern);
-        if ( is_array($variants) ) {
-            foreach ($variants as $variant) {
-                if ( file_exists( $variant ) ) {
-                    wp_delete_file( $variant );
-                }
-            }
+        if ( $this->has_usage( $item ) ) {
+            return new WP_Error( 'in_use', __( 'This media is in use and was not deleted.', 'orphanix-media-cleanup' ) );
         }
+
+        if ( $id ) {
+            if ( ! wp_delete_attachment( $id, true ) || get_post( $id ) ) {
+                return new WP_Error( 'attachment_delete_failed', __( 'Failed to delete attachment from Media Library.', 'orphanix-media-cleanup' ) );
+            }
+        } else {
+            // Only WordPress knows the registered sizes. Never remove similarly named files.
+            wp_delete_file( $file );
+        }
+        if ( file_exists( $file ) ) {
+            return new WP_Error( 'file_delete_failed', __( 'The file could not be removed. Check file permissions.', 'orphanix-media-cleanup' ) );
+        }
+
+        if ( false === $this->wpdb->delete( $this->table( 'live_scan_details' ), array( 'scan_item_id' => $item_id ) ) || ! $this->delete_item( $item_id ) ) {
+            return new WP_Error( 'scan_result_delete_failed', __( 'Failed to remove scan result from database.', 'orphanix-media-cleanup' ) );
+        }
+        return true;
     }
 }

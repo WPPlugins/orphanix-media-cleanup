@@ -23,6 +23,7 @@ class ORPHANIX_Loader {
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-scan-manager.php';
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-regular-scan.php';
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-deep-scan.php';
+		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-broken-scan.php';
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-batch-processor.php';
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-detector-registry.php';
 		require_once ORPHANIX_PATH . 'includes/scan/class-orphanix-result-resolver.php';

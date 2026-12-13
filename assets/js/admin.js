@@ -1,2 +1,19 @@
 /* global jQuery */
-/* Admin scripts are added via wp_add_inline_script on this handle. */
+(function ($) {
+    'use strict';
+
+    $(document).on('keydown', '#orphanix-wizard .orphanix-scan-option', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            this.click();
+        }
+    });
+
+    $(function () {
+        $('select[name="orphanix_bulk_action"]').on('change', function () {
+            var confirmBox = $(this).closest('form').find('.orphanix-confirm-delete');
+            confirmBox.toggle(this.value === 'delete');
+            confirmBox.find('input').prop('checked', false);
+        }).trigger('change');
+    });
+})(jQuery);

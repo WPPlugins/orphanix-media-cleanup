@@ -3,7 +3,9 @@
  * Plugin Name: Orphanix Media Cleanup
  * Description: Clean, optimize, and manage your WordPress media library by detecting unused, broken, and dynamically used media files.
  * Plugin URI: https://wordpress.org/plugins/orphanix-media-cleanup/
- * Version: 1.0.0
+ * Version: 1.0.2
+ * Requires at least: 5.0
+ * Requires PHP: 7.4
  * Author: Atique Ullah
  * Author URI: https://www.linkedin.com/in/atiqueullahlimon
  * Text Domain: orphanix-media-cleanup
@@ -15,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ORPHANIX_VERSION', '1.0.0' );
+define( 'ORPHANIX_VERSION', '1.0.2' );
 define( 'ORPHANIX_PATH', plugin_dir_path( __FILE__ ) );
 define( 'ORPHANIX_URL', plugin_dir_url( __FILE__ ) );
 
@@ -32,6 +34,7 @@ register_deactivation_hook( __FILE__, array( 'ORPHANIX_Deactivator', 'deactivate
 
 // Bootstrap
 function orphanix_init() {
+	ORPHANIX_Activator::maybe_upgrade();
 	$loader = new ORPHANIX_Loader();
 	$loader->run();
 }

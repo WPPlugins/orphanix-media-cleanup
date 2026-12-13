@@ -1,77 +1,77 @@
 <?php
 /**
- * Elementor Detector
- * 
- * Detects media in Elementor page builder data
- * Performance: Medium (JSON parsing)
+ * Media references in Elementor documents, page settings and global styles.
  */
-
 class ORPHANIX_Elementor_Detector implements ORPHANIX_Usage_Detector {
-    
+
     public function detect( $attachment_id, $file_url ) {
         global $wpdb;
 
-        if ( ! $this->is_available() ) {
-            return [
-                'used' => false,
-                'used_by' => [],
-                'source' => 'elementor'
-            ];
-        }
-
+        $id = absint( $attachment_id );
         $used_by = [];
-        $filename = basename( $file_url );
+        if ( $id && $this->is_available() ) {
+            $files = ORPHANIX_Content_Detector::filename_pattern( $file_url, $id );
+            // Narrow the candidates before decoding large documents. IDs may be
+            // JSON numbers or strings, or stored inside a PHP settings array.
+            $ids = '"(id|value)"[[:space:]]*:[[:space:]]*"?' . $id . '"?[[:space:]]*[,}]'
+                . '|[;{](i:' . $id . ';|s:[0-9]+:"' . $id . '";)';
+            $last = 0;
+            do {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Scan current builder data in bounded batches.
+                $rows = $wpdb->get_results( $wpdb->prepare(
+                    "SELECT m.meta_id, m.post_id, m.meta_key, m.meta_value FROM {$wpdb->postmeta} m
+                     INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id
+                     WHERE m.meta_id > %d AND p.post_type <> 'revision' AND p.post_status NOT IN ('trash','auto-draft')
+                     AND m.meta_key IN ('_elementor_data','_elementor_page_settings','_elementor_global_classes','_elementor_global_class_data')
+                     AND (m.meta_value REGEXP %s OR (%s <> '' AND m.meta_value REGEXP %s))
+                     ORDER BY m.meta_id LIMIT 25",
+                    $last, $ids, $files, $files
+                ) );
 
-        // Search for Elementor data containing the attachment ID or filename
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $results = $wpdb->get_results( $wpdb->prepare(
-            "SELECT post_id, meta_value FROM {$wpdb->postmeta} 
-             WHERE meta_key = '_elementor_data' 
-             AND (meta_value LIKE %s OR meta_value LIKE %s)",
-            '%"id":' . intval( $attachment_id ) . '%',
-            '%' . $wpdb->esc_like( $filename ) . '%'
-        ));
-
-        foreach ( $results as $row ) {
-            // Verify the match by parsing JSON
-            $data = json_decode( $row->meta_value, true );
-            if ( $data && $this->search_elementor_data( $data, $attachment_id, $filename ) ) {
-                $used_by[] = $row->post_id;
-            }
+                foreach ( $rows as $row ) {
+                    $last = (int) $row->meta_id;
+                    // Let WordPress read serialized settings. Normal document data is JSON.
+                    $data = is_serialized( $row->meta_value )
+                        ? get_post_meta( $row->post_id, $row->meta_key, true )
+                        : $row->meta_value;
+                    if ( is_string( $data ) ) {
+                        $data = json_decode( $data, true );
+                    }
+                    if ( is_array( $data ) && $this->references_media( $data, $id, $files ) ) {
+                        $used_by[ $row->post_id ] = (int) $row->post_id;
+                    }
+                }
+            } while ( count( $rows ) === 25 );
         }
 
         return [
             'used' => ! empty( $used_by ),
-            'used_by' => array_unique( $used_by ),
-            'source' => 'elementor'
+            'used_by' => array_values( $used_by ),
+            'source' => 'elementor',
         ];
     }
 
-    /**
-     * Recursively search Elementor data structure
-     */
-    private function search_elementor_data( $data, $attachment_id, $filename ) {
-        if ( ! is_array( $data ) ) {
-            return false;
+    private function references_media( array $data, $id, $files ) {
+        // V4 stores media IDs in typed properties. A generic numeric value can be a size or opacity.
+        if ( in_array( $data['$$type'] ?? '', [ 'image-attachment-id', 'video-attachment-id' ], true )
+            && in_array( $data['value'] ?? null, [ $id, (string) $id ], true ) ) {
+            return true;
         }
 
-        foreach ( $data as $key => $value ) {
-            // Check for ID match
-            if ( $key === 'id' && intval( $value ) === intval( $attachment_id ) ) {
+        // A widget's own ID identifies a layout element, not its media control.
+        if ( ! isset( $data['elType'] ) && ! isset( $data['widgetType'] ) && ! isset( $data['elements'] )
+            && in_array( $data['id'] ?? null, [ $id, (string) $id ], true ) ) {
+            return true;
+        }
+
+        foreach ( $data as $value ) {
+            if ( is_string( $value ) && '' !== $files && preg_match( '~' . $files . '~i', $value ) ) {
                 return true;
             }
-
-            // Check for URL match
-            if ( is_string( $value ) && strpos( $value, $filename ) !== false ) {
-                return true;
-            }
-
-            // Recursive check
-            if ( is_array( $value ) && $this->search_elementor_data( $value, $attachment_id, $filename ) ) {
+            if ( is_array( $value ) && $this->references_media( $value, $id, $files ) ) {
                 return true;
             }
         }
-
         return false;
     }
 

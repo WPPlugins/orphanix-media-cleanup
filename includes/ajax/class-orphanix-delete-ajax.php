@@ -47,7 +47,8 @@ class ORPHANIX_Delete_Ajax {
         if ( class_exists('ORPHANIX_Audit_Logger') ) {
             ORPHANIX_Audit_Logger::log_delete(
                 intval($item['attachment_id'] ?? 0),
-                $item['file_path'] ?? ''
+                $item['file_path'] ?? '',
+                true
             );
         }
 
@@ -94,7 +95,8 @@ class ORPHANIX_Delete_Ajax {
                 if ( class_exists('ORPHANIX_Audit_Logger') ) {
                     ORPHANIX_Audit_Logger::log_delete(
                         intval($item['attachment_id'] ?? 0),
-                        $item['file_path'] ?? ''
+                        $item['file_path'] ?? '',
+                        true
                     );
                 }
             }

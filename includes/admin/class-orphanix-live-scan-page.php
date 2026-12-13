@@ -34,21 +34,21 @@ class ORPHANIX_Live_Scan_Page {
         $total_live_urls = $total_live_urls ?: 0;
         
         // Get total items for pagination
-        $total_items = intval($live_used_count);
+        $total_items = intval($total_live_urls);
         $total_pages = ceil($total_items / $per_page);
         
         // Get items with their URLs (all pages that used them)
-        $live_items = $this->get_cached_results(
-            'live_items_' . $current_page . '_' . $per_page,
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Show the latest live results even during a rerun.
+        $live_items = $wpdb->get_results( $wpdb->prepare(
             "SELECT si.id, si.attachment_id, si.file_path, si.file_url, si.file_size, si.live_url_count,
                     ld.page_url, ld.page_title
              FROM {$wpdb->prefix}orphanix_scan_items si
              LEFT JOIN {$wpdb->prefix}orphanix_live_scan_details ld ON si.id = ld.scan_item_id
              WHERE si.live_used = 1 
-             ORDER BY si.live_url_count DESC, si.id DESC
+             ORDER BY si.live_url_count DESC, si.id DESC, ld.id ASC
              LIMIT %d OFFSET %d",
             [ $per_page, $offset ]
-        );
+        ) );
         $settings = [
             [
                 'label' => __('PHP max_execution_time', 'orphanix-media-cleanup'),
@@ -256,19 +256,6 @@ class ORPHANIX_Live_Scan_Page {
         $value = $wpdb->get_var( $wpdb->prepare( $query, $args ) );
         wp_cache_set( $cache_key, $value, 'orphanix', 300 );
         return $value;
-    }
-
-    private function get_cached_results( $cache_key, $query, array $args ) {
-        $cached = wp_cache_get( $cache_key, 'orphanix' );
-        if ( false !== $cached ) {
-            return $cached;
-        }
-
-        global $wpdb;
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
-        $results = $wpdb->get_results( $wpdb->prepare( $query, $args ) );
-        wp_cache_set( $cache_key, $results, 'orphanix', 300 );
-        return $results;
     }
 
     private function format_bytes($bytes) {

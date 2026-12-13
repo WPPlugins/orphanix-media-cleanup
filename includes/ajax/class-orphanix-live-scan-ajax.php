@@ -26,7 +26,10 @@ class ORPHANIX_Live_Scan_Ajax {
 
         try {
             $live_scan = new ORPHANIX_Live_Scan();
-            $live_scan->init_live_scan($media_scan_id);
+            $started = $live_scan->init_live_scan($media_scan_id);
+            if ( is_wp_error( $started ) ) {
+                wp_send_json_error( $started->get_error_message() );
+            }
 
             wp_send_json_success([
                 'scan_id' => $media_scan_id,
@@ -68,6 +71,7 @@ class ORPHANIX_Live_Scan_Ajax {
             ];
         }
 
+        unset( $progress['urls'] );
         wp_send_json_success($progress);
     }
 }

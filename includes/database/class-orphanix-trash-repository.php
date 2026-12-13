@@ -31,17 +31,14 @@ class ORPHANIX_Trash_Repository extends ORPHANIX_DB {
         $trash_file = wp_unique_filename( $trash_dir, basename( $original_path ) );
         $trash_path = trailingslashit( $trash_dir ) . $trash_file;
 
-        // Safety check: target must be inside uploads directory.
-        $upload_dir    = wp_upload_dir();
-        $uploads_base  = trailingslashit( wp_normalize_path( $upload_dir['basedir'] ) );
-        $target_path   = wp_normalize_path( $trash_path );
-        if ( strpos( $target_path, $uploads_base ) !== 0 ) {
+        if ( is_wp_error( ORPHANIX_Path_Validator::validate_upload_path( $trash_dir ) )
+            || is_link( $trash_dir ) || is_link( $trash_path ) || dirname( $trash_path ) !== untrailingslashit( $trash_dir ) ) {
             return new WP_Error( 'orphanix_invalid_path', __( 'Invalid file path.', 'orphanix-media-cleanup' ) );
         }
 
         $filesystem = $this->get_filesystem();
         // Move file to trash
-        if ( ! $filesystem || ! $filesystem->move( $original_path, $trash_path, true ) ) {
+        if ( ! $filesystem || ! $filesystem->move( $original_path, $trash_path, false ) ) {
             return new WP_Error( 'move_failed', __( 'Failed to move file to trash.', 'orphanix-media-cleanup' ) );
         }
 
@@ -57,7 +54,7 @@ class ORPHANIX_Trash_Repository extends ORPHANIX_DB {
         if ( ! $result ) {
             // Restore file if database insert failed
             if ( $filesystem ) {
-                $filesystem->move( $trash_path, $original_path, true );
+                $filesystem->move( $trash_path, $original_path, false );
             }
             return new WP_Error( 'db_insert_failed', __( 'Failed to record trash entry.', 'orphanix-media-cleanup' ) );
         }
@@ -82,33 +79,32 @@ class ORPHANIX_Trash_Repository extends ORPHANIX_DB {
             return false;
         }
 
-        // Validate trash path is safe
-        $validation = ORPHANIX_Path_Validator::validate_upload_path( $item['trash_path'] );
-        if ( is_wp_error( $validation ) ) {
+        if ( ! $this->is_trash_file( $item['trash_path'] ) ) {
             return false;
         }
 
-        // Validate original path is safe
-        $validation = ORPHANIX_Path_Validator::validate_upload_path( $item['original_path'] );
-        if ( is_wp_error( $validation ) ) {
-            return false;
-        }
-
-        // Move file back to original location
-        if ( ! file_exists( $item['trash_path'] ) ) {
-            // File already deleted, just remove record
-            $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $id ] );
+        // The destination should be absent, so resolve its parent instead of the file.
+        $destination = $item['original_path'];
+        if ( file_exists( $destination ) || is_link( $destination )
+            || is_wp_error( ORPHANIX_Path_Validator::validate_upload_path( dirname( $destination ) ) ) ) {
             return false;
         }
 
         $filesystem = $this->get_filesystem();
-        if ( ! $filesystem || ! $filesystem->move( $item['trash_path'], $item['original_path'], true ) ) {
+        if ( ! $filesystem || ! $filesystem->move( $item['trash_path'], $destination, false ) ) {
             return false;
         }
 
         // Remove trash record
-        $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $id ] );
-        return true;
+        return (bool) $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $id ] );
+    }
+
+    private function is_trash_file( $file ) {
+        if ( is_wp_error( ORPHANIX_Path_Validator::validate_for_deletion( $file ) ) ) {
+            return false;
+        }
+        $dir = ORPHANIX_Paths::base_upload_dir_path() . 'trash';
+        return ! is_link( $dir ) && realpath( dirname( $file ) ) === realpath( $dir );
     }
 
     /**
@@ -134,23 +130,14 @@ class ORPHANIX_Trash_Repository extends ORPHANIX_DB {
         $purged = 0;
 
         foreach ( $items as $item ) {
-            // Validate path before deletion
-            $validation = ORPHANIX_Path_Validator::validate_upload_path( $item['trash_path'] );
-            if ( is_wp_error( $validation ) ) {
-                // Path is invalid, just remove record
-                $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $item['id'] ] );
-                $purged++;
+            if ( ! $this->is_trash_file( $item['trash_path'] ) ) {
                 continue;
             }
 
-            // Delete file
-            if ( file_exists( $item['trash_path'] ) && ! is_link( $item['trash_path'] ) ) {
-                wp_delete_file( $item['trash_path'] );
+            wp_delete_file( $item['trash_path'] );
+            if ( ! file_exists( $item['trash_path'] ) && $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $item['id'] ] ) ) {
+                $purged++;
             }
-
-            // Remove record
-            $this->wpdb->delete( $this->table( 'trash' ), [ 'id' => $item['id'] ] );
-            $purged++;
         }
 
         return $purged;

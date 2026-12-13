@@ -24,8 +24,8 @@ class ORPHANIX_WooCommerce_Detector implements ORPHANIX_Usage_Detector {
         $results = $wpdb->get_col( $wpdb->prepare(
             "SELECT post_id FROM {$wpdb->postmeta} 
              WHERE meta_key = '_product_image_gallery' 
-             AND meta_value LIKE %s",
-            '%' . $attachment_id . '%'
+             AND FIND_IN_SET( %d, REPLACE( meta_value, ' ', '' ) ) > 0",
+            $attachment_id
         ));
 
         return [
